@@ -12,6 +12,9 @@ import (
 
 	"github.com/adityashah2701/event-booking-system/internals/config"
 	"github.com/adityashah2701/event-booking-system/internals/database"
+	"github.com/adityashah2701/event-booking-system/internals/domain"
+	"github.com/adityashah2701/event-booking-system/internals/handler"
+	"github.com/adityashah2701/event-booking-system/internals/middleware"
 	"github.com/gin-gonic/gin"
 )
 
@@ -48,8 +51,16 @@ func main() {
 		os.Exit(1)
 	}
 	defer rdb.Close()
-	r := gin.Default()
-	r.Use(gin.Recovery())
+	r := gin.New()
+	r.Use(
+		middleware.RequestID(),
+		middleware.StructuredLogger(),
+		middleware.Recovery(),
+	)
+
+	r.NoRoute(func(c *gin.Context) {
+		handler.RespondError(c,domain.ErrNotFound)
+	})
 
 	r.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "alive"})
