@@ -13,6 +13,7 @@ type Config struct {
 	AppEnv        string        `env:"APP_ENV" envDefault:"dev"`
 	DBURL         string        `env:"DB_URL,required"`
 	RedisUrl      string        `env:"REDIS_URL,required"`
+	KafkaBrokers  []string      `env:"KAFKA_BROKERS,required" envSeparator:","`
 	JWTSecret     string        `env:"JWT_SECRET,required"`
 	WebhookSecret string        `env:"WEBHOOK_SECRET,required"`
 	ReadTimeout   time.Duration `env:"READ_TIMEOUT" envDefault:"10s"`

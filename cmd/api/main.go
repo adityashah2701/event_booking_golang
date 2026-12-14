@@ -1,4 +1,3 @@
-
 package main
 
 import (
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/adityashah2701/event-booking-system/internals/config"
+	"github.com/adityashah2701/event-booking-system/internals/database"
 	"github.com/gin-gonic/gin"
 )
 
@@ -28,12 +28,44 @@ func main() {
 	if cfg.AppEnv == "prod" {
 		gin.SetMode(gin.ReleaseMode)
 	}
+	ctx, stop := signal.NotifyContext(
+		context.Background(),
+		syscall.SIGINT,
+		syscall.SIGTERM,
+	)
+	defer stop()
+	pool, err := database.NewPostgresPool(ctx, cfg.DBURL)
 
-	r := gin.New()
+	if err != nil {
+		slog.Error("postgres connection failed", "err", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+	rdb, err := database.NewRedisClient(ctx, cfg.RedisUrl)
+
+	if err != nil {
+		slog.Error("postgres connection failed", "err", err)
+		os.Exit(1)
+	}
+	defer rdb.Close()
+	r := gin.Default()
 	r.Use(gin.Recovery())
 
 	r.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "alive"})
+	})
+
+	r.GET("/readyz", func(c *gin.Context) {
+		if err := pool.Ping(c.Request.Context()); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "postgres_down"})
+			return
+		}
+		if err := rdb.Ping(c.Request.Context()).Err(); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "redis_down"})
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{"status": "ready"})
 	})
 
 	srv := &http.Server{
@@ -43,13 +75,6 @@ func main() {
 		WriteTimeout: cfg.WriteTimeout,
 		IdleTimeout:  cfg.IdleTimeout,
 	}
-
-	ctx, stop := signal.NotifyContext(
-		context.Background(),
-		syscall.SIGINT,
-		syscall.SIGTERM,
-	)
-	defer stop()
 
 	serverErr := make(chan error, 1)
 

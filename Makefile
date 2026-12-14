@@ -16,7 +16,7 @@ worker:
 	go run ./cmd/worker
 
 migrate-up:
-	goose -dir internal/database/migrations postgres "$(DB_URL)" up
+	goose -dir internals/database/migrations postgres "$(DB_URL)" up
 
 sqlc:
 	sqlc generate
