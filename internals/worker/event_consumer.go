@@ -80,12 +80,14 @@ func (c *EventConsumer) processWithRetry(ctx context.Context, rec *kgo.Record) {
 		kgo.RecordHeader{Key: "failure_reason", Value: []byte(lastErr.Error())},
 	)
 
-	_ = c.dlqProducer.ProduceSync(ctx, &kgo.Record{
-		Topic:   kafka.TopicBookingEvents,
+	if err := c.dlqProducer.ProduceSync(ctx, &kgo.Record{
+		Topic:   kafka.TopicBookingEventsDLQ,
 		Key:     rec.Key,
 		Value:   rec.Value,
 		Headers: dlqHeaders,
-	}).FirstErr()
+	}).FirstErr(); err != nil {
+		slog.ErrorContext(ctx, "DLQ publish failed", "original_topic", rec.Topic, "err", err)
+	}
 }
 
 func (c *EventConsumer) dispatch(ctx context.Context, rec *kgo.Record) error {

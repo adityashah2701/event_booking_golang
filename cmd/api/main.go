@@ -45,7 +45,7 @@ func main() {
 	rdb, err := database.NewRedisClient(ctx, cfg.RedisUrl)
 
 	if err != nil {
-		slog.Error("postgres connection failed", "err", err)
+		slog.Error("redis connection failed", "err", err)
 		os.Exit(1)
 	}
 	defer rdb.Close()

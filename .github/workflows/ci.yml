@@ -35,22 +35,41 @@ jobs:
           --health-timeout=5s
           --health-retries=5
 
+      kafka:
+        image: apache/kafka:3.9.0
+        ports:
+          - 9092:9092
+        env:
+          KAFKA_NODE_ID: 1
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+          KAFKA_NUM_PARTITIONS: 3
+
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
 
       - name: Install goose and run migrations
         run: |
           go install github.com/pressly/goose/v3/cmd/goose@latest
-          goose -dir internal/database/migrations postgres "postgres://app:secret@localhost:5432/eventbooking?sslmode=disable" up
+          goose -dir internals/database/migrations postgres "postgres://app:secret@localhost:5432/eventbooking?sslmode=disable" up
 
       - name: Vet and run race tests
         env:
           DB_URL: postgres://app:secret@localhost:5432/eventbooking?sslmode=disable
           REDIS_URL: redis://localhost:6379/0
+          KAFKA_BROKERS: localhost:9092
         run: |
           go vet ./...
           go test -v -race ./...
