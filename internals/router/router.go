@@ -17,6 +17,7 @@ type Deps struct {
 	Pool *pgxpool.Pool
 	Redis *redis.Client
 	AuthHandler *handler.AuthHandler
+	EventHandler *handler.EventHandler
 }
 
 func New(deps Deps) http.Handler {
@@ -40,6 +41,7 @@ func New(deps Deps) http.Handler {
 	v1 := r.Group("/api/v1") 
 	{
 		registerAuthRoutes(v1,deps)
+		registerEventRoutes(v1, deps)
 	}
 
 	return r

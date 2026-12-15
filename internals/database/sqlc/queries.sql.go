@@ -405,6 +405,49 @@ func (q *Queries) ListTiersByEvent(ctx context.Context, eventID uuid.UUID) ([]Ti
 	return items, nil
 }
 
+const listUpcomingEvents = `-- name: ListUpcomingEvents :many
+SELECT id, organizer_id, title, description, venue, starts_at, created_at
+FROM events
+WHERE starts_at >= NOW()
+  AND (starts_at, id) > ($1::timestamptz, $2::uuid)
+ORDER BY starts_at ASC, id ASC
+LIMIT $3::int
+`
+
+type ListUpcomingEventsParams struct {
+	CursorStartsAt time.Time `json:"cursor_starts_at"`
+	CursorID       uuid.UUID `json:"cursor_id"`
+	PageLimit      int32     `json:"page_limit"`
+}
+
+func (q *Queries) ListUpcomingEvents(ctx context.Context, arg ListUpcomingEventsParams) ([]Event, error) {
+	rows, err := q.db.Query(ctx, listUpcomingEvents, arg.CursorStartsAt, arg.CursorID, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Event
+	for rows.Next() {
+		var i Event
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrganizerID,
+			&i.Title,
+			&i.Description,
+			&i.Venue,
+			&i.StartsAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markOutboxEventPublished = `-- name: MarkOutboxEventPublished :exec
 UPDATE outbox_events
 SET published_at = NOW()

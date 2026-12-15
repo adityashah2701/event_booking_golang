@@ -49,14 +49,24 @@ func main() {
 	}
 	defer rdb.Close()
 	queries := sqlc.New(pool)
+
+
+	//--------------------------------SERVICE----------------------------------//
 	authSvc := service.NewAuthService(pool, queries, rdb, cfg.JWTSecret)
+	eventSvc := service.NewEventService(pool, queries,rdb)
+	
+	//--------------------------------HANDLER----------------------------------//
 	authH := handler.NewAuthHandler(authSvc)
+	eventH := handler.NewEventHandler(eventSvc)
+
+
 	httpHandler := router.New(router.Deps{
 		AppEnv:      cfg.AppEnv,
 		JWTSecret:   cfg.JWTSecret,
 		Pool:        pool,
 		Redis:       rdb,
 		AuthHandler: authH,
+		EventHandler: eventH,
 	})
 
 	srv := &http.Server{

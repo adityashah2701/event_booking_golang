@@ -91,3 +91,11 @@ FOR UPDATE SKIP LOCKED;
 UPDATE outbox_events
 SET published_at = NOW()
 WHERE id = $1;
+
+-- name: ListUpcomingEvents :many
+SELECT id, organizer_id, title, description, venue, starts_at, created_at
+FROM events
+WHERE starts_at >= NOW()
+  AND (starts_at, id) > (sqlc.arg(cursor_starts_at)::timestamptz, sqlc.arg(cursor_id)::uuid)
+ORDER BY starts_at ASC, id ASC
+LIMIT sqlc.arg(page_limit)::int;
