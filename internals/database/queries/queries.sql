@@ -116,3 +116,8 @@ FROM bookings
 WHERE user_id = $1
 ORDER BY created_at DESC
 LIMIT 50;
+
+-- name: GetTicketTierByID :one
+SELECT id, event_id, name, price_cents, total_seats, available_seats
+FROM ticket_tiers
+WHERE id = $1;

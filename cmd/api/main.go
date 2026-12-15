@@ -56,11 +56,12 @@ func main() {
 	eventSvc := service.NewEventService(pool, queries,rdb)
 	bookingSvc := service.NewBookingService(pool,queries,rdb)
 
+
 	//--------------------------------HANDLER----------------------------------//
 	authH := handler.NewAuthHandler(authSvc)
 	eventH := handler.NewEventHandler(eventSvc)
 	bookingH := handler.NewBookingHandler(bookingSvc)
-
+	webhookH := handler.NewWebhookHandler(bookingSvc, cfg.WebhookSecret)
 
 	httpHandler := router.New(router.Deps{
 		AppEnv:      cfg.AppEnv,
@@ -70,6 +71,7 @@ func main() {
 		AuthHandler: authH,
 		EventHandler: eventH,
 		BookingHandler: bookingH,
+		WebhookHandler: webhookH,
 	})
 
 	srv := &http.Server{

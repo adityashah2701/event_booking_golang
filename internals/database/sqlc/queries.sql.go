@@ -300,6 +300,26 @@ func (q *Queries) GetExpiredPendingBookings(ctx context.Context) ([]GetExpiredPe
 	return items, nil
 }
 
+const getTicketTierByID = `-- name: GetTicketTierByID :one
+SELECT id, event_id, name, price_cents, total_seats, available_seats
+FROM ticket_tiers
+WHERE id = $1
+`
+
+func (q *Queries) GetTicketTierByID(ctx context.Context, id uuid.UUID) (TicketTier, error) {
+	row := q.db.QueryRow(ctx, getTicketTierByID, id)
+	var i TicketTier
+	err := row.Scan(
+		&i.ID,
+		&i.EventID,
+		&i.Name,
+		&i.PriceCents,
+		&i.TotalSeats,
+		&i.AvailableSeats,
+	)
+	return i, err
+}
+
 const getTicketTierForUpdate = `-- name: GetTicketTierForUpdate :one
 SELECT id, event_id, name, price_cents, total_seats, available_seats
 FROM ticket_tiers

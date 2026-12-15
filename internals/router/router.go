@@ -19,6 +19,7 @@ type Deps struct {
 	AuthHandler *handler.AuthHandler
 	EventHandler *handler.EventHandler
 	BookingHandler *handler.BookingHandler
+	WebhookHandler *handler.WebhookHandler
 }
 
 func New(deps Deps) http.Handler {
@@ -44,6 +45,7 @@ func New(deps Deps) http.Handler {
 		registerAuthRoutes(v1,deps)
 		registerEventRoutes(v1, deps)
 		registerBookingRoutes(v1, deps)
+		registerWebhookRoutes(v1,deps)
 	}
 
 	return r

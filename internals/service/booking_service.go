@@ -154,9 +154,9 @@ func (s *BookingService) ReserveSeats(
 	return &ReserveResult{Booking: booking, Replayed: false}, nil
 }
 
-func (s *BookingService) GetBooking(ctx context.Context, userID , bookingID uuid.UUID) (sqlc.Booking, error) {
+func (s *BookingService) GetBooking(ctx context.Context, userID, bookingID uuid.UUID) (sqlc.Booking, error) {
 	booking, err := s.queries.GetBookingByIDForUser(ctx, sqlc.GetBookingByIDForUserParams{
-		ID: bookingID,
+		ID:     bookingID,
 		UserID: userID,
 	})
 
@@ -181,4 +181,87 @@ func (s *BookingService) ListMyBooking(ctx context.Context, userID uuid.UUID) ([
 		return []sqlc.Booking{}, nil
 	}
 	return bookings, nil
+}
+
+func (s *BookingService) FinalizePayment(ctx context.Context, bookingID uuid.UUID, succeeded bool) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) // early returns (non-PENDING, errors) must release the row lock
+
+	qtx := s.queries.WithTx(tx)
+
+	booking, err := qtx.GetBookingForUpdate(ctx, bookingID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrNotFound
+		}
+		return err
+	}
+
+	if booking.Status != "PENDING" {
+		return nil
+	}
+
+	if succeeded {
+		updated, err := qtx.UpdateBookingStatus(ctx, sqlc.UpdateBookingStatusParams{
+			ID:     booking.ID,
+			Status: "CONFIRMED",
+		})
+
+		if err != nil {
+			return err
+		}
+
+		if err := outbox.Write(ctx, qtx, outbox.TopicBookingEvents, updated.ID.String(), "booking.confirmed", map[string]any{
+			"booking_id":   updated.ID,
+			"user_id":      updated.UserID,
+			"tier_id":      updated.TierID,
+			"quantity":     updated.Quantity,
+			"total_cents":  updated.TotalCents,
+			"confirmed_at": time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
+	} else {
+		updated, err := qtx.UpdateBookingStatus(ctx, sqlc.UpdateBookingStatusParams{
+			ID:     booking.ID,
+			Status: "CANCELLED",
+		})
+
+		if err != nil {
+			return err
+		}
+
+		if err := qtx.IncrementAvailableSeats(ctx, sqlc.IncrementAvailableSeatsParams{
+			Quantity: booking.Quantity,
+			ID:       booking.TierID,
+		}); err != nil {
+			return err
+		}
+
+		if err := outbox.Write(ctx, qtx, outbox.TopicBookingEvents, updated.ID.String(), "booking.cancelled", map[string]any{
+			"booking_id":   updated.ID,
+			"user_id":      updated.UserID,
+			"tier_id":      updated.TierID,
+			"quantity":     updated.Quantity,
+			"payment":      "payment_failed",
+			"confirmed_at": time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+
+	if !succeeded {
+		if tier, err := s.queries.GetTicketTierByID(ctx, booking.TierID); err == nil {
+			_ = s.redis.Del(ctx, eventCacheKey(tier.EventID)).Err()
+		}
+	}
+
+	return nil
 }
