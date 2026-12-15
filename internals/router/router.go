@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
+	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 type Deps struct {
@@ -16,6 +17,7 @@ type Deps struct {
 	JWTSecret string
 	Pool *pgxpool.Pool
 	Redis *redis.Client
+	Kafka *kgo.Client
 	AuthHandler *handler.AuthHandler
 	EventHandler *handler.EventHandler
 	BookingHandler *handler.BookingHandler
@@ -67,6 +69,11 @@ func registerHealthRoutes(r *gin.Engine, deps Deps) {
 
 		if err := deps.Redis.Ping(c.Request.Context()).Err(); err != nil {
 			handler.WriteError(c, http.StatusServiceUnavailable, "REDIS_DOWN", "cache unavailable")
+			return
+		}
+
+		if err := deps.Kafka.Ping(c.Request.Context()); err != nil {
+			handler.WriteError(c, http.StatusServiceUnavailable, "KAFKA_DOWN", "message broker unavailable")
 			return
 		}
 

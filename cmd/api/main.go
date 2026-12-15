@@ -14,6 +14,7 @@ import (
 	"github.com/adityashah2701/event-booking-system/internals/database"
 	"github.com/adityashah2701/event-booking-system/internals/database/sqlc"
 	"github.com/adityashah2701/event-booking-system/internals/handler"
+	"github.com/adityashah2701/event-booking-system/internals/kafka"
 	"github.com/adityashah2701/event-booking-system/internals/router"
 	"github.com/adityashah2701/event-booking-system/internals/service"
 )
@@ -48,14 +49,20 @@ func main() {
 		os.Exit(1)
 	}
 	defer rdb.Close()
-	queries := sqlc.New(pool)
 
+	kafkaClient, err := kafka.NewProducer(ctx, cfg.KafkaBrokers)
+
+	if err != nil {
+		slog.Error("kafka connection failed", "err", err)
+		os.Exit(1)
+	}
+	defer kafkaClient.Close()
+	queries := sqlc.New(pool)
 
 	//--------------------------------SERVICE----------------------------------//
 	authSvc := service.NewAuthService(pool, queries, rdb, cfg.JWTSecret)
-	eventSvc := service.NewEventService(pool, queries,rdb)
-	bookingSvc := service.NewBookingService(pool,queries,rdb)
-
+	eventSvc := service.NewEventService(pool, queries, rdb)
+	bookingSvc := service.NewBookingService(pool, queries, rdb)
 
 	//--------------------------------HANDLER----------------------------------//
 	authH := handler.NewAuthHandler(authSvc)
@@ -64,12 +71,13 @@ func main() {
 	webhookH := handler.NewWebhookHandler(bookingSvc, cfg.WebhookSecret)
 
 	httpHandler := router.New(router.Deps{
-		AppEnv:      cfg.AppEnv,
-		JWTSecret:   cfg.JWTSecret,
-		Pool:        pool,
-		Redis:       rdb,
-		AuthHandler: authH,
-		EventHandler: eventH,
+		AppEnv:         cfg.AppEnv,
+		JWTSecret:      cfg.JWTSecret,
+		Pool:           pool,
+		Redis:          rdb,
+		Kafka:          kafkaClient,
+		AuthHandler:    authH,
+		EventHandler:   eventH,
 		BookingHandler: bookingH,
 		WebhookHandler: webhookH,
 	})
