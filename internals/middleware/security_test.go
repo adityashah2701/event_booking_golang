@@ -17,7 +17,7 @@ func TestSecurityHeaders(t *testing.T) {
 	r.GET("/x", func(c *gin.Context) { c.Status(200) })
 	r.GET("/docs", func(c *gin.Context) { c.Status(200) })
 
-	for path, wantCSP := range map[string]string{"/x": "default-src 'none'", "/docs": "unpkg.com"} {
+	for path, wantCSP := range map[string]string{"/x": "default-src 'none'", "/docs": "cdn.jsdelivr.net"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		for _, h := range []string{"X-Content-Type-Options", "X-Frame-Options", "Strict-Transport-Security"} {

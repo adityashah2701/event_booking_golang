@@ -7,7 +7,7 @@ import (
 )
 
 // SecurityHeaders sets hardening headers on every response. The /docs page
-// loads Swagger UI from a CDN, so it gets a CSP that allows that origin only.
+// loads Scalar from a CDN, so it gets a CSP that allows that origin only.
 func SecurityHeaders(hsts bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		h := c.Writer.Header()
@@ -22,7 +22,7 @@ func SecurityHeaders(hsts bool) gin.HandlerFunc {
 		}
 
 		if c.Request.URL.Path == "/docs" || strings.HasPrefix(c.Request.URL.Path, "/docs/") {
-			h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data:; frame-ancestors 'none'")
+			h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; img-src 'self' data: https:; connect-src 'self'; worker-src blob:; frame-ancestors 'none'")
 		} else {
 			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		}
