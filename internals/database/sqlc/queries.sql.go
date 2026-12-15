@@ -159,6 +159,62 @@ func (q *Queries) DecrementAvailableSeats(ctx context.Context, arg DecrementAvai
 	return err
 }
 
+const getBookingByIDForUser = `-- name: GetBookingByIDForUser :one
+SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
+FROM bookings
+WHERE id = $1 AND user_id = $2
+`
+
+type GetBookingByIDForUserParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) GetBookingByIDForUser(ctx context.Context, arg GetBookingByIDForUserParams) (Booking, error) {
+	row := q.db.QueryRow(ctx, getBookingByIDForUser, arg.ID, arg.UserID)
+	var i Booking
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TierID,
+		&i.Quantity,
+		&i.TotalCents,
+		&i.Status,
+		&i.IdemKey,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getBookingByIdemKey = `-- name: GetBookingByIdemKey :one
+SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
+FROM bookings
+WHERE user_id = $1 AND idem_key = $2
+`
+
+type GetBookingByIdemKeyParams struct {
+	UserID  uuid.UUID `json:"user_id"`
+	IdemKey string    `json:"idem_key"`
+}
+
+func (q *Queries) GetBookingByIdemKey(ctx context.Context, arg GetBookingByIdemKeyParams) (Booking, error) {
+	row := q.db.QueryRow(ctx, getBookingByIdemKey, arg.UserID, arg.IdemKey)
+	var i Booking
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TierID,
+		&i.Quantity,
+		&i.TotalCents,
+		&i.Status,
+		&i.IdemKey,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getBookingForUpdate = `-- name: GetBookingForUpdate :one
 SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
 FROM bookings
@@ -369,6 +425,44 @@ func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventPa
 		arg.RequestID,
 	)
 	return err
+}
+
+const listBookingsByUser = `-- name: ListBookingsByUser :many
+SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
+FROM bookings
+WHERE user_id = $1
+ORDER BY created_at DESC
+LIMIT 50
+`
+
+func (q *Queries) ListBookingsByUser(ctx context.Context, userID uuid.UUID) ([]Booking, error) {
+	rows, err := q.db.Query(ctx, listBookingsByUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Booking
+	for rows.Next() {
+		var i Booking
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.TierID,
+			&i.Quantity,
+			&i.TotalCents,
+			&i.Status,
+			&i.IdemKey,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTiersByEvent = `-- name: ListTiersByEvent :many

@@ -18,6 +18,7 @@ type Deps struct {
 	Redis *redis.Client
 	AuthHandler *handler.AuthHandler
 	EventHandler *handler.EventHandler
+	BookingHandler *handler.BookingHandler
 }
 
 func New(deps Deps) http.Handler {
@@ -42,6 +43,7 @@ func New(deps Deps) http.Handler {
 	{
 		registerAuthRoutes(v1,deps)
 		registerEventRoutes(v1, deps)
+		registerBookingRoutes(v1, deps)
 	}
 
 	return r

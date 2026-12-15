@@ -99,3 +99,20 @@ WHERE starts_at >= NOW()
   AND (starts_at, id) > (sqlc.arg(cursor_starts_at)::timestamptz, sqlc.arg(cursor_id)::uuid)
 ORDER BY starts_at ASC, id ASC
 LIMIT sqlc.arg(page_limit)::int;
+
+-- name: GetBookingByIdemKey :one
+SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
+FROM bookings
+WHERE user_id = $1 AND idem_key = $2;
+
+-- name: GetBookingByIDForUser :one
+SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
+FROM bookings
+WHERE id = $1 AND user_id = $2;
+
+-- name: ListBookingsByUser :many
+SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
+FROM bookings
+WHERE user_id = $1
+ORDER BY created_at DESC
+LIMIT 50;

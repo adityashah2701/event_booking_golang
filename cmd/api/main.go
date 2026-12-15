@@ -54,10 +54,12 @@ func main() {
 	//--------------------------------SERVICE----------------------------------//
 	authSvc := service.NewAuthService(pool, queries, rdb, cfg.JWTSecret)
 	eventSvc := service.NewEventService(pool, queries,rdb)
-	
+	bookingSvc := service.NewBookingService(pool,queries,rdb)
+
 	//--------------------------------HANDLER----------------------------------//
 	authH := handler.NewAuthHandler(authSvc)
 	eventH := handler.NewEventHandler(eventSvc)
+	bookingH := handler.NewBookingHandler(bookingSvc)
 
 
 	httpHandler := router.New(router.Deps{
@@ -67,6 +69,7 @@ func main() {
 		Redis:       rdb,
 		AuthHandler: authH,
 		EventHandler: eventH,
+		BookingHandler: bookingH,
 	})
 
 	srv := &http.Server{
