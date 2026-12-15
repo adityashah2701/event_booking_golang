@@ -10,8 +10,8 @@ import (
 
 	"github.com/adityashah2701/event-booking-system/internals/config"
 	"github.com/adityashah2701/event-booking-system/internals/database"
-	"github.com/adityashah2701/event-booking-system/internals/database/sqlc"
 	"github.com/adityashah2701/event-booking-system/internals/kafka"
+	"github.com/adityashah2701/event-booking-system/internals/repository"
 	"github.com/adityashah2701/event-booking-system/internals/worker"
 )
 
@@ -25,7 +25,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT,syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	pool, err := database.NewPostgresPool(ctx, cfg.DBURL)
@@ -75,14 +75,14 @@ func main() {
 
 	defer consumer.Close()
 
-	queries := sqlc.New(pool)
-	relay := worker.NewOutboxRelay(pool, queries, producer)
+	store := repository.NewStore(pool)
+	relay := worker.NewOutboxRelay(store, producer)
 	eventConsumer := worker.NewEventConsumer(consumer, producer, cfg.WebhookSecret)
-	sweeper := worker.NewHoldSweeper(pool, queries, rdb)
+	sweeper := worker.NewHoldSweeper(store, rdb)
 
 	var wg sync.WaitGroup
 	wg.Add(3)
-	
+
 	go func() {
 		defer wg.Done()
 		relay.Run(ctx)

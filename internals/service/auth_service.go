@@ -13,17 +13,16 @@ import (
 	"github.com/adityashah2701/event-booking-system/internals/database/sqlc"
 	"github.com/adityashah2701/event-booking-system/internals/domain"
 	"github.com/adityashah2701/event-booking-system/internals/outbox"
+	"github.com/adityashah2701/event-booking-system/internals/repository"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
 
 const refreshTTL = 7 * 24 * time.Hour
 
 type AuthService struct {
-	pool      *pgxpool.Pool
-	queries   *sqlc.Queries
+	store     repository.Store
 	redis     *redis.Client
 	jwtSecret string
 }
@@ -40,10 +39,9 @@ type refreshSession struct {
 	TokenHash string    `json:"token_hash"`
 }
 
-func NewAuthService(pool *pgxpool.Pool, q *sqlc.Queries, rdb *redis.Client, jwtSecret string) *AuthService {
+func NewAuthService(store repository.Store, rdb *redis.Client, jwtSecret string) *AuthService {
 	return &AuthService{
-		pool:      pool,
-		queries:   q,
+		store:     store,
 		redis:     rdb,
 		jwtSecret: jwtSecret,
 	}
@@ -61,35 +59,30 @@ func (s *AuthService) Register(ctx context.Context, email, password, role string
 		return sqlc.User{}, err
 	}
 
-	tx, err := s.pool.Begin(ctx)
+	var user sqlc.User
+	err = s.store.ExecTx(ctx, func(q *sqlc.Queries) error {
+		var err error
+		user, err = q.CreateUser(ctx, sqlc.CreateUserParams{
+			Email:        email,
+			PasswordHash: hash,
+			Role:         role,
+		})
+		if err != nil {
+			return fmt.Errorf("create user: %w", err)
+		}
+
+		if err := outbox.Write(ctx, q, outbox.TopicAuthEvents, user.ID.String(), "user.registered", map[string]any{
+			"user_id":    user.ID,
+			"email":      user.Email,
+			"role":       user.Role,
+			"created_at": user.CreatedAt,
+		}); err != nil {
+			return fmt.Errorf("write registration event: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return sqlc.User{}, err
-	}
-
-	defer tx.Rollback(ctx)
-
-	qtx := s.queries.WithTx(tx)
-	user, err := qtx.CreateUser(ctx, sqlc.CreateUserParams{
-		Email:        email,
-		PasswordHash: hash,
-		Role:         role,
-	})
-
-	if err != nil {
-		return sqlc.User{}, fmt.Errorf("create user: %w", err)
-	}
-
-	if err := outbox.Write(ctx, qtx, outbox.TopicAuthEvents, user.ID.String(), "user.registered", map[string]any{
-		"user_id":    user.ID,
-		"email":      user.Email,
-		"role":       user.Role,
-		"created_at": user.CreatedAt,
-	}); err != nil {
-		return sqlc.User{}, fmt.Errorf("write registration event: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return sqlc.User{}, fmt.Errorf("commit registration: %w", err)
 	}
 	return user, nil
 }
@@ -97,7 +90,7 @@ func (s *AuthService) Register(ctx context.Context, email, password, role string
 func (s *AuthService) Login(ctx context.Context, email, password, clientIP string) (*TokenPair, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 
-	user, err := s.queries.GetUserByEmail(ctx, email)
+	user, err := s.store.GetUserByEmail(ctx, email)
 
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -117,7 +110,7 @@ func (s *AuthService) Login(ctx context.Context, email, password, clientIP strin
 		return nil, err
 	}
 
-	if err := outbox.Write(ctx, s.queries, outbox.TopicAuthEvents, user.ID.String(), "user.logged_in", map[string]any{
+	if err := outbox.Write(ctx, s.store, outbox.TopicAuthEvents, user.ID.String(), "user.logged_in", map[string]any{
 		"user_id":   user.ID,
 		"email":     user.Email,
 		"client_ip": clientIP,
@@ -166,7 +159,7 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefresh, clientIP string) 
 		if err := s.redis.Del(ctx, key).Err(); err != nil {
 			return nil, fmt.Errorf("revoke reused refresh session: %w", err)
 		}
-		if err := outbox.Write(ctx, s.queries, outbox.TopicAuthEvents, sess.UserID.String(), "auth.token_reused", map[string]any{
+		if err := outbox.Write(ctx, s.store, outbox.TopicAuthEvents, sess.UserID.String(), "auth.token_reused", map[string]any{
 			"user_id":     sess.UserID,
 			"family_id":   familyID,
 			"client_ip":   clientIP,

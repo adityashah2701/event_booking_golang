@@ -2,8 +2,8 @@ package requestctx
 
 import "context"
 
-
 type ctxKey string
+
 const requestIdKey ctxKey = "request_id"
 
 func WithRequestId(ctx context.Context, id string) context.Context {

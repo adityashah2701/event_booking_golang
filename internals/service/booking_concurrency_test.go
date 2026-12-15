@@ -12,6 +12,7 @@ import (
 	"github.com/adityashah2701/event-booking-system/internals/database"
 	"github.com/adityashah2701/event-booking-system/internals/database/sqlc"
 	"github.com/adityashah2701/event-booking-system/internals/domain"
+	"github.com/adityashah2701/event-booking-system/internals/repository"
 	"github.com/adityashah2701/event-booking-system/internals/service"
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
@@ -41,9 +42,9 @@ func TestReserveSeats_ZeroOversellUnderHighConcurrency(t *testing.T) {
 	}
 	defer rdb.Close()
 
-	queries := sqlc.New(pool)
-	eventSvc := service.NewEventService(pool, queries, rdb)
-	bookingSvc := service.NewBookingService(pool, queries, rdb)
+	queries := repository.NewStore(pool)
+	eventSvc := service.NewEventService(queries, rdb)
+	bookingSvc := service.NewBookingService(queries, rdb)
 
 	org, err := queries.CreateUser(ctx, sqlc.CreateUserParams{
 		Email:        "race-org-" + uuid.NewString() + "@test.com",

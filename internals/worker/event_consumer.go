@@ -130,7 +130,6 @@ func (c *EventConsumer) signTicket(bookingID string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-
 func headerValue(headers []kgo.RecordHeader, key string) string {
 	for _, h := range headers {
 		if h.Key == key {

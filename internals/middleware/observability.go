@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-
 func RequestID() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.GetHeader("X-Request-ID")
@@ -63,11 +62,11 @@ func Recovery() gin.HandlerFunc {
 		defer func() {
 			if rec := recover(); rec != nil {
 				slog.ErrorContext(c.Request.Context(), "panic recovered",
-				"request_id", requestctx.RequestID(c.Request.Context()),
-				"panic", rec,
-				"stack", string(debug.Stack()),
+					"request_id", requestctx.RequestID(c.Request.Context()),
+					"panic", rec,
+					"stack", string(debug.Stack()),
 				)
-				handler.WriteError(c,http.StatusInternalServerError,"INTERNAL_ERROR","something went wrong")
+				handler.WriteError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "something went wrong")
 			}
 		}()
 		c.Next()

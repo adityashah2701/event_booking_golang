@@ -56,7 +56,7 @@ func (h *WebhookHandler) PaymentWebhook(c *gin.Context) {
 		return
 	}
 	if err := h.svc.FinalizePayment(c.Request.Context(), payload.BookingID, payload.Status == "succeeded"); err != nil {
-		RespondError(c,err)
+		RespondError(c, err)
 		return
 	}
 

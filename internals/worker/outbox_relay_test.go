@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/adityashah2701/event-booking-system/internals/database"
-	"github.com/adityashah2701/event-booking-system/internals/database/sqlc"
 	"github.com/adityashah2701/event-booking-system/internals/kafka"
+	"github.com/adityashah2701/event-booking-system/internals/repository"
 	"github.com/adityashah2701/event-booking-system/internals/service"
 	"github.com/adityashah2701/event-booking-system/internals/worker"
 	"github.com/google/uuid"
@@ -60,8 +60,8 @@ func TestOutboxRelay_DeliversUserRegisteredToKafka(t *testing.T) {
 	}
 	defer consumer.Close()
 
-	queries := sqlc.New(pool)
-	authSvc := service.NewAuthService(pool, queries, rdb, "test-secret")
+	store := repository.NewStore(pool)
+	authSvc := service.NewAuthService(store, rdb, "test-secret")
 
 	user, err := authSvc.Register(ctx, "kafka-e2e-"+uuid.NewString()+"@test.com", "password123", "buyer")
 	if err != nil {
@@ -70,7 +70,7 @@ func TestOutboxRelay_DeliversUserRegisteredToKafka(t *testing.T) {
 
 	relayCtx, stopRelay := context.WithCancel(ctx)
 	defer stopRelay()
-	go worker.NewOutboxRelay(pool, queries, producer).Run(relayCtx)
+	go worker.NewOutboxRelay(store, producer).Run(relayCtx)
 
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {

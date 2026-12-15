@@ -7,11 +7,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-
 func registerBookingRoutes(v1 *gin.RouterGroup, deps Deps) {
 	bookings := v1.Group("/bookings")
 
-	bookings.Use(middleware.RequireAuth(deps.JWTSecret)) 
+	bookings.Use(middleware.RequireAuth(deps.JWTSecret))
 	{
 		bookings.POST("", middleware.RateLimit(deps.Redis, 5, time.Minute), deps.BookingHandler.Reserve)
 		bookings.GET("", deps.BookingHandler.ListMine)

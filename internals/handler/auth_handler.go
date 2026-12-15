@@ -47,7 +47,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req struct {
-		Email string `json:"email" binding:"required,email"`
+		Email    string `json:"email" binding:"required,email"`
 		Password string `json:"password" binding:"required"`
 	}
 
@@ -76,10 +76,10 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 		return
 	}
 
-	tokens ,err := h.svc.Refresh(c.Request.Context(), req.RefreshToken, c.ClientIP()) 
+	tokens, err := h.svc.Refresh(c.Request.Context(), req.RefreshToken, c.ClientIP())
 
 	if err != nil {
-		RespondError(c,err)
+		RespondError(c, err)
 		return
 	}
 
@@ -96,8 +96,8 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Logout(c.Request.Context(),req.RefreshToken); err != nil {
-		RespondError(c,err)
+	if err := h.svc.Logout(c.Request.Context(), req.RefreshToken); err != nil {
+		RespondError(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -106,6 +106,6 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 func (h *AuthHandler) Me(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"user_id": c.MustGet("user_id").(uuid.UUID),
-		"role" : c.GetString("role"),
+		"role":    c.GetString("role"),
 	})
 }

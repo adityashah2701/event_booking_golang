@@ -9,16 +9,15 @@ import (
 	"github.com/google/uuid"
 )
 
-
 type BookingHandler struct {
 	svc *service.BookingService
 }
 
 func NewBookingHandler(svc *service.BookingService) *BookingHandler {
-	return &BookingHandler{svc:svc}
+	return &BookingHandler{svc: svc}
 }
 
-func(h *BookingHandler) Reserve(c *gin.Context) {
+func (h *BookingHandler) Reserve(c *gin.Context) {
 	idemKey := c.GetHeader("Idempotency-Key")
 
 	if idemKey == "" {
@@ -27,8 +26,8 @@ func(h *BookingHandler) Reserve(c *gin.Context) {
 	}
 
 	var req struct {
-		TierID uuid.UUID `json:"tier_id" binding:"required"`
-		Quantity int32 `json:"quantity" binding:"required,gt=0,lte=10"`
+		TierID   uuid.UUID `json:"tier_id" binding:"required"`
+		Quantity int32     `json:"quantity" binding:"required,gt=0,lte=10"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -85,7 +84,7 @@ func (h *BookingHandler) ListMine(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"bookings":bookings,
+		"bookings": bookings,
 	})
 
 }

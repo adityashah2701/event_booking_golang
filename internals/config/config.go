@@ -25,7 +25,7 @@ func Load() (*Config, error) {
 	_ = godotenv.Load()
 	cfg := &Config{}
 	if err := env.Parse(cfg); err != nil {
-		return nil , fmt.Errorf("parse config : %w", err)
+		return nil, fmt.Errorf("parse config : %w", err)
 	}
 
 	return cfg, nil

@@ -13,13 +13,13 @@ import (
 )
 
 type Deps struct {
-	AppEnv string
-	JWTSecret string
-	Pool *pgxpool.Pool
-	Redis *redis.Client
-	Kafka *kgo.Client
-	AuthHandler *handler.AuthHandler
-	EventHandler *handler.EventHandler
+	AppEnv         string
+	JWTSecret      string
+	Pool           *pgxpool.Pool
+	Redis          *redis.Client
+	Kafka          *kgo.Client
+	AuthHandler    *handler.AuthHandler
+	EventHandler   *handler.EventHandler
 	BookingHandler *handler.BookingHandler
 	WebhookHandler *handler.WebhookHandler
 }
@@ -40,24 +40,23 @@ func New(deps Deps) http.Handler {
 		handler.RespondError(c, domain.ErrNotFound)
 	})
 
-	registerHealthRoutes(r,deps)
+	registerHealthRoutes(r, deps)
 
-	v1 := r.Group("/api/v1") 
+	v1 := r.Group("/api/v1")
 	{
-		registerAuthRoutes(v1,deps)
+		registerAuthRoutes(v1, deps)
 		registerEventRoutes(v1, deps)
 		registerBookingRoutes(v1, deps)
-		registerWebhookRoutes(v1,deps)
+		registerWebhookRoutes(v1, deps)
 	}
 
 	return r
 }
 
-
 func registerHealthRoutes(r *gin.Engine, deps Deps) {
 	r.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
-			"status":"alive",
+			"status": "alive",
 		})
 	})
 
@@ -78,7 +77,7 @@ func registerHealthRoutes(r *gin.Engine, deps Deps) {
 		}
 
 		c.JSON(http.StatusOK, gin.H{
-			"status":"ready",
+			"status": "ready",
 		})
- 	})
+	})
 }

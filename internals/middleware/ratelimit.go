@@ -46,8 +46,8 @@ func RateLimit(rdb *redis.Client, limit int64, window time.Duration) gin.Handler
 		count, ttlMs := res[0], res[1]
 		remaining := max(0, limit-count)
 
-		c.Header("X-RateLimit-Limit", strconv.FormatInt(limit,10))
-		c.Header("X-RateLimit-Remaining",strconv.FormatInt(remaining, 10))
+		c.Header("X-RateLimit-Limit", strconv.FormatInt(limit, 10))
+		c.Header("X-RateLimit-Remaining", strconv.FormatInt(remaining, 10))
 
 		if count > limit {
 			retryAfterSec := max(1, (ttlMs+999)/1000)
@@ -57,6 +57,6 @@ func RateLimit(rdb *redis.Client, limit int64, window time.Duration) gin.Handler
 		}
 
 		c.Next()
-		
+
 	}
 }

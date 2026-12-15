@@ -37,11 +37,11 @@ func (h *EventHandler) Create(c *gin.Context) {
 	detail, err := h.svc.CreateEvent(c.Request.Context(), orgID, req.Title, req.Description, req.Venue, req.StartsAt, req.Tiers)
 
 	if err != nil {
-		RespondError(c, err) 
+		RespondError(c, err)
 		return
 	}
 
-	c.JSON(http.StatusCreated,detail)
+	c.JSON(http.StatusCreated, detail)
 }
 
 func (h *EventHandler) GetByID(c *gin.Context) {
@@ -68,10 +68,10 @@ func (h *EventHandler) Update(c *gin.Context) {
 	}
 
 	var req struct {
-		Title string `json:"title" binding:"required,min=3,max=140"`
-		Description string `json:"description" binding:"required,min=10"`
-		Venue string `json:"venue" binding:"required,min=2,max=140"`
-		StartsAt time.Time `json:"starts_at" binding:"required"`
+		Title       string    `json:"title" binding:"required,min=3,max=140"`
+		Description string    `json:"description" binding:"required,min=10"`
+		Venue       string    `json:"venue" binding:"required,min=2,max=140"`
+		StartsAt    time.Time `json:"starts_at" binding:"required"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -92,7 +92,7 @@ func (h *EventHandler) Update(c *gin.Context) {
 
 func (h *EventHandler) List(c *gin.Context) {
 	limit := 20
-	
+
 	if rawLimit := c.Query("limit"); rawLimit != "" {
 		parsed, err := strconv.Atoi(rawLimit)
 		if err != nil || parsed <= 0 {
@@ -103,11 +103,11 @@ func (h *EventHandler) List(c *gin.Context) {
 		limit = parsed
 	}
 
-	 page, err := h.svc.ListUpcomingEvents(c.Request.Context(), c.Query("cursor"), int32(limit)); 
-	 if err != nil {
+	page, err := h.svc.ListUpcomingEvents(c.Request.Context(), c.Query("cursor"), int32(limit))
+	if err != nil {
 		RespondError(c, err)
 		return
-	 }
+	}
 
-	 c.JSON(http.StatusOK,page)
+	c.JSON(http.StatusOK, page)
 }

@@ -5,11 +5,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-
 func registerEventRoutes(v1 *gin.RouterGroup, deps Deps) {
-	events := v1.Group("/events") 
+	events := v1.Group("/events")
 	{
-		events.GET("",deps.EventHandler.List)
+		events.GET("", deps.EventHandler.List)
 		events.GET("/:id", deps.EventHandler.GetByID)
 
 		manage := events.Group("")

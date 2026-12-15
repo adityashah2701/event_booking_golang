@@ -13,18 +13,17 @@ import (
 	"github.com/adityashah2701/event-booking-system/internals/database/sqlc"
 	"github.com/adityashah2701/event-booking-system/internals/domain"
 	"github.com/adityashah2701/event-booking-system/internals/outbox"
+	"github.com/adityashah2701/event-booking-system/internals/repository"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
 
 const eventCacheBaseTTL = 5 * time.Minute
 
 type EventService struct {
-	pool    *pgxpool.Pool
-	queries *sqlc.Queries
-	redis   *redis.Client
+	store repository.Store
+	redis *redis.Client
 }
 
 type TierInput struct {
@@ -39,77 +38,65 @@ type EventDetail struct {
 }
 
 type EventPage struct {
-	Events []sqlc.Event `json:"events"`
-	NextCursor string `json:"next_cursor,omitempty"`
+	Events     []sqlc.Event `json:"events"`
+	NextCursor string       `json:"next_cursor,omitempty"`
 }
 
-
-func NewEventService(pool *pgxpool.Pool, q *sqlc.Queries, rdb *redis.Client) *EventService {
+func NewEventService(store repository.Store, rdb *redis.Client) *EventService {
 	return &EventService{
-		pool : pool,
-		queries: q,
+		store: store,
 		redis: rdb,
 	}
 }
 
 func eventCacheKey(eventID uuid.UUID) string {
-	return fmt.Sprintf("event:details:%s",eventID)
+	return fmt.Sprintf("event:details:%s", eventID)
 }
 
-func (s *EventService) CreateEvent(ctx context.Context, orgID uuid.UUID, title, desc, venue string, startsAt time.Time, tiers []TierInput,) (*EventDetail, error) {
+func (s *EventService) CreateEvent(ctx context.Context, orgID uuid.UUID, title, desc, venue string, startsAt time.Time, tiers []TierInput) (*EventDetail, error) {
 	if !startsAt.After(time.Now().UTC()) {
 		return nil, domain.ErrInvalidInput
 	}
 
-	tx , err := s.pool.Begin(ctx)
-
-	if err != nil {
-		return nil, err
-	}
-
-	defer tx.Rollback(ctx)
-
-	qtx := s.queries.WithTx(tx)
-
-	ev, err := qtx.CreateEvent(ctx, sqlc.CreateEventParams{
-		OrganizerID: orgID,
-		Title: strings.TrimSpace(title),
-		Description: strings.TrimSpace(desc),
-		Venue: strings.TrimSpace(venue),
-		StartsAt: startsAt.UTC(),
-	})
-
-	if err != nil {
-		return nil, err
-	}
-
+	var ev sqlc.Event
 	createdTiers := make([]sqlc.TicketTier, 0, len(tiers))
-	for _, t := range tiers {
-		tier, err := qtx.CreateTicketTier(ctx, sqlc.CreateTicketTierParams{
-			EventID: ev.ID,
-			Name: strings.TrimSpace(t.Name),
-			PriceCents: t.PriceCents,
-			TotalSeats: t.TotalSeats,
+
+	err := s.store.ExecTx(ctx, func(q *sqlc.Queries) error {
+		var err error
+		ev, err = q.CreateEvent(ctx, sqlc.CreateEventParams{
+			OrganizerID: orgID,
+			Title:       strings.TrimSpace(title),
+			Description: strings.TrimSpace(desc),
+			Venue:       strings.TrimSpace(venue),
+			StartsAt:    startsAt.UTC(),
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 
-		createdTiers = append(createdTiers, tier)
-	}
+		for _, t := range tiers {
+			tier, err := q.CreateTicketTier(ctx, sqlc.CreateTicketTierParams{
+				EventID:    ev.ID,
+				Name:       strings.TrimSpace(t.Name),
+				PriceCents: t.PriceCents,
+				TotalSeats: t.TotalSeats,
+			})
+			if err != nil {
+				return err
+			}
+			createdTiers = append(createdTiers, tier)
+		}
 
-	if err := outbox.Write(ctx, qtx, outbox.TopicCatalogEvents, ev.ID.String(), "event.created", map[string]any {
-		"event_id": ev.ID,
-		"organizer_id": ev.OrganizerID,
-		"title": ev.Title,
-		"venue": ev.Venue,
-		"starts_at": ev.StartsAt,
-		"tier_count": len(createdTiers),
-	}); err != nil {
-		return nil, err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
+		return outbox.Write(ctx, q, outbox.TopicCatalogEvents, ev.ID.String(), "event.created", map[string]any{
+			"event_id":     ev.ID,
+			"organizer_id": ev.OrganizerID,
+			"title":        ev.Title,
+			"venue":        ev.Venue,
+			"starts_at":    ev.StartsAt,
+			"tier_count":   len(createdTiers),
+		})
+	})
+	if err != nil {
 		return nil, err
 	}
 
@@ -117,58 +104,56 @@ func (s *EventService) CreateEvent(ctx context.Context, orgID uuid.UUID, title, 
 }
 
 func (s *EventService) GetEventDetail(ctx context.Context, eventID uuid.UUID) (*EventDetail, error) {
-	key := eventCacheKey(eventID) 
+	key := eventCacheKey(eventID)
 
-
-	if cached, err := s.redis.Get(ctx,key).Bytes(); err != nil {
-		var detail EventDetail 
+	if cached, err := s.redis.Get(ctx, key).Bytes(); err == nil {
+		var detail EventDetail
 		if json.Unmarshal(cached, &detail) == nil {
 			return &detail, nil
 		}
 	}
 
-	ev, err := s.queries.GetEventByID(ctx, eventID)
+	ev, err := s.store.GetEventByID(ctx, eventID)
 
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil , domain.ErrNotFound
-		} 
+			return nil, domain.ErrNotFound
+		}
 
 		return nil, err
 	}
 
-	tiers, err := s.queries.ListTiersByEvent(ctx, eventID); 
+	tiers, err := s.store.ListTiersByEvent(ctx, eventID)
 	if err != nil {
 		return nil, err
 	}
 
 	detail := &EventDetail{Event: ev, Tiers: tiers}
 
-	if raw, err := json.Marshal(detail); err != nil {
-		ttl := eventCacheBaseTTL + time.Duration(rand.IntN(60)) * time.Second
+	if raw, err := json.Marshal(detail); err == nil {
+		ttl := eventCacheBaseTTL + time.Duration(rand.IntN(60))*time.Second
 		_ = s.redis.Set(ctx, key, raw, ttl).Err()
 	}
 
-	return detail , nil
-
+	return detail, nil
 
 }
 
 func (s *EventService) UpdateEvent(
 	ctx context.Context,
 	orgID, eventID uuid.UUID,
-	title, desc, venue string, 
+	title, desc, venue string,
 	startsAt time.Time,
 ) (*EventDetail, error) {
 	if !startsAt.After(time.Now().UTC()) {
-		return nil , domain.ErrInvalidInput
+		return nil, domain.ErrInvalidInput
 	}
 
-	existing, err := s.queries.GetEventByID(ctx, eventID); 
+	existing, err := s.store.GetEventByID(ctx, eventID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, domain.ErrNotFound
-		} 
+		}
 		return nil, err
 	}
 
@@ -176,44 +161,36 @@ func (s *EventService) UpdateEvent(
 		return nil, domain.ErrForbidden
 	}
 
-	tx, err := s.pool.Begin(ctx)
+	var updated sqlc.Event
+	err = s.store.ExecTx(ctx, func(q *sqlc.Queries) error {
+		var err error
+		updated, err = q.UpdateEvent(ctx, sqlc.UpdateEventParams{
+			ID:          eventID,
+			Title:       title,
+			Description: desc,
+			Venue:       venue,
+			StartsAt:    startsAt,
+			OrganizerID: orgID,
+		})
+		if err != nil {
+			return err
+		}
 
-	if err != nil {
-		return nil, err
-	}
-
-	qtx := s.queries.WithTx(tx)
-
-	updated, err := qtx.UpdateEvent(ctx, sqlc.UpdateEventParams{
-		ID: eventID,
-		Title: title,
-		Description: desc,
-		Venue: venue,
-		StartsAt: startsAt,
-		OrganizerID: orgID,
+		return outbox.Write(ctx, q, outbox.TopicCatalogEvents, updated.ID.String(), "event.updated", map[string]any{
+			"event_id":     updated.ID,
+			"organizer_id": updated.OrganizerID,
+			"title":        updated.Title,
+			"venue":        updated.Venue,
+			"starts_at":    updated.StartsAt,
+		})
 	})
-
 	if err != nil {
-		return nil, err
-	}
-
-	if err := outbox.Write(ctx, qtx, outbox.TopicCatalogEvents, updated.ID.String(), "event.updated", map[string]any {
-		"event_id":updated.ID,
-		"organizer_id":updated.OrganizerID,
-		"title":updated.Title,
-		"venue":updated.Venue,
-		"starts_at":updated.StartsAt,
-	}); err != nil {
-		return nil, err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 
 	_ = s.redis.Del(ctx, eventCacheKey(eventID)).Err()
 
-	tiers, err := s.queries.ListTiersByEvent(ctx, eventID)
+	tiers, err := s.store.ListTiersByEvent(ctx, eventID)
 	if err != nil {
 		return nil, err
 	}
@@ -241,20 +218,20 @@ func (s *EventService) ListUpcomingEvents(ctx context.Context, rawCursor string,
 		}
 	}
 
-	rows, err := s.queries.ListUpcomingEvents(ctx, sqlc.ListUpcomingEventsParams{
+	rows, err := s.store.ListUpcomingEvents(ctx, sqlc.ListUpcomingEventsParams{
 		CursorStartsAt: cursorTime,
-		CursorID: cursorID,
-		PageLimit: limit + 1,
+		CursorID:       cursorID,
+		PageLimit:      limit + 1,
 	})
 
 	if err != nil {
-		return nil , err
+		return nil, err
 	}
 
-	page := &EventPage{Events: rows} 
+	page := &EventPage{Events: rows}
 
 	if int32(len(rows)) > limit {
-		last := rows[limit - 1]
+		last := rows[limit-1]
 		page.Events = rows[:limit]
 		page.NextCursor = encodeCursor(last.StartsAt, last.ID)
 	}
@@ -284,7 +261,7 @@ func decodeCursor(token string) (time.Time, uuid.UUID, error) {
 		return time.Time{}, uuid.Nil, err
 	}
 
-	id, err := uuid.Parse(idStr) 
+	id, err := uuid.Parse(idStr)
 
 	if err != nil {
 		return time.Time{}, uuid.Nil, err

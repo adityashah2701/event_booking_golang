@@ -12,9 +12,9 @@ import (
 
 	"github.com/adityashah2701/event-booking-system/internals/config"
 	"github.com/adityashah2701/event-booking-system/internals/database"
-	"github.com/adityashah2701/event-booking-system/internals/database/sqlc"
 	"github.com/adityashah2701/event-booking-system/internals/handler"
 	"github.com/adityashah2701/event-booking-system/internals/kafka"
+	"github.com/adityashah2701/event-booking-system/internals/repository"
 	"github.com/adityashah2701/event-booking-system/internals/router"
 	"github.com/adityashah2701/event-booking-system/internals/service"
 )
@@ -57,12 +57,12 @@ func main() {
 		os.Exit(1)
 	}
 	defer kafkaClient.Close()
-	queries := sqlc.New(pool)
+	store := repository.NewStore(pool)
 
 	//--------------------------------SERVICE----------------------------------//
-	authSvc := service.NewAuthService(pool, queries, rdb, cfg.JWTSecret)
-	eventSvc := service.NewEventService(pool, queries, rdb)
-	bookingSvc := service.NewBookingService(pool, queries, rdb)
+	authSvc := service.NewAuthService(store, rdb, cfg.JWTSecret)
+	eventSvc := service.NewEventService(store, rdb)
+	bookingSvc := service.NewBookingService(store, rdb)
 
 	//--------------------------------HANDLER----------------------------------//
 	authH := handler.NewAuthHandler(authSvc)
