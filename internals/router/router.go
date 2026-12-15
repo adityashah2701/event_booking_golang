@@ -31,6 +31,7 @@ func New(deps Deps) http.Handler {
 
 	r := gin.Default()
 	r.Use(
+		middleware.SecurityHeaders(deps.AppEnv == "prod"),
 		middleware.RequestID(),
 		middleware.StructuredLogger(),
 		middleware.Recovery(),
@@ -41,6 +42,7 @@ func New(deps Deps) http.Handler {
 	})
 
 	registerHealthRoutes(r, deps)
+	registerDocsRoutes(r)
 
 	v1 := r.Group("/api/v1")
 	{

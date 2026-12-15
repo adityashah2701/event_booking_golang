@@ -1,0 +1,342 @@
+openapi: 3.0.3
+info:
+  title: Event Booking API
+  version: 1.0.0
+  description: Events, ticket tiers, seat reservations and payment webhooks.
+servers:
+  - url: /api/v1
+tags:
+  - name: auth
+  - name: events
+  - name: bookings
+  - name: webhooks
+  - name: health
+paths:
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: Register a user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8, maxLength: 72 }
+                role: { type: string, enum: [buyer, organizer], default: buyer }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  email: { type: string }
+                  role: { type: string }
+                  created_at: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Log in and receive a token pair
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/Tokens" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: Rotate a refresh token
+      requestBody:
+        $ref: "#/components/requestBodies/RefreshToken"
+      responses:
+        "200": { $ref: "#/components/responses/Tokens" }
+        "401": { $ref: "#/components/responses/Error" }
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoke a refresh token
+      requestBody:
+        $ref: "#/components/requestBodies/RefreshToken"
+      responses:
+        "204": { description: Logged out }
+        "400": { $ref: "#/components/responses/Error" }
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: Current user
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id: { type: string, format: uuid }
+                  role: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+  /events:
+    get:
+      tags: [events]
+      summary: List upcoming events (keyset pagination)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items: { $ref: "#/components/schemas/Event" }
+                  next_cursor: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [events]
+      summary: Create an event (organizer or admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, description, venue, starts_at, tiers]
+              properties:
+                title: { type: string, minLength: 3, maxLength: 140 }
+                description: { type: string, minLength: 10 }
+                venue: { type: string, minLength: 2, maxLength: 140 }
+                starts_at: { type: string, format: date-time }
+                tiers:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  items:
+                    type: object
+                    required: [name, total_seats]
+                    properties:
+                      name: { type: string, minLength: 1, maxLength: 80 }
+                      price_cents: { type: integer, format: int64, minimum: 0 }
+                      total_seats: { type: integer, minimum: 1, maximum: 100000 }
+      responses:
+        "201": { $ref: "#/components/responses/EventDetail" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /events/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [events]
+      summary: Event with its tiers
+      responses:
+        "200": { $ref: "#/components/responses/EventDetail" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [events]
+      summary: Update an event you organize
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                description: { type: string }
+                venue: { type: string }
+                starts_at: { type: string, format: date-time }
+      responses:
+        "200": { $ref: "#/components/responses/EventDetail" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /bookings:
+    post:
+      tags: [bookings]
+      summary: Reserve seats (10 minute hold; 5 requests/min)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tier_id, quantity]
+              properties:
+                tier_id: { type: string, format: uuid }
+                quantity: { type: integer, minimum: 1, maximum: 10 }
+      responses:
+        "201":
+          description: Reserved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
+        "200":
+          description: Replay of an earlier request with the same key (X-Idempotent-Replay header set)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [bookings]
+      summary: My bookings
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bookings:
+                    type: array
+                    items: { $ref: "#/components/schemas/Booking" }
+  /bookings/{id}:
+    get:
+      tags: [bookings]
+      summary: One of my bookings
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
+        "404": { $ref: "#/components/responses/Error" }
+  /webhooks/payments:
+    post:
+      tags: [webhooks]
+      summary: Payment result callback
+      description: Body must be signed with HMAC-SHA256 using the shared secret; send hex digest in X-Signature (optionally prefixed `sha256=`).
+      parameters:
+        - { name: X-Signature, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [booking_id, status]
+              properties:
+                booking_id: { type: string, format: uuid }
+                status: { type: string, enum: [succeeded, failed] }
+      responses:
+        "200": { description: Processed }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  requestBodies:
+    RefreshToken:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [refresh_token]
+            properties:
+              refresh_token: { type: string }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: object
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+                  request_id: { type: string }
+    Tokens:
+      description: Token pair
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              access_token: { type: string }
+              refresh_token: { type: string }
+    EventDetail:
+      description: Event with tiers
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              event: { $ref: "#/components/schemas/Event" }
+              tier:
+                type: array
+                items: { $ref: "#/components/schemas/TicketTier" }
+  schemas:
+    Event:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        organizer_id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        venue: { type: string }
+        starts_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+    TicketTier:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        event_id: { type: string, format: uuid }
+        name: { type: string }
+        price_cents: { type: integer, format: int64 }
+        total_seats: { type: integer }
+        available_seats: { type: integer }
+    Booking:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        tier_id: { type: string, format: uuid }
+        quantity: { type: integer }
+        total_cents: { type: integer, format: int64 }
+        status: { type: string, enum: [PENDING, CONFIRMED, CANCELLED, EXPIRED] }
+        idem_key: { type: string }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }

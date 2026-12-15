@@ -53,7 +53,7 @@ func (h *EventHandler) GetByID(c *gin.Context) {
 
 	detail, err := h.svc.GetEventDetail(c.Request.Context(), eventID)
 	if err != nil {
-		RespondError(c, domain.ErrInvalidInput)
+		RespondError(c, err)
 		return
 	}
 
