@@ -50,6 +50,7 @@ func New(deps Deps) http.Handler {
 		registerEventRoutes(v1, deps)
 		registerBookingRoutes(v1, deps)
 		registerWebhookRoutes(v1, deps)
+		registerUserRoutes(v1, deps)
 	}
 
 	return r

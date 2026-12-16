@@ -52,7 +52,7 @@ func RateLimit(rdb *redis.Client, limit int64, window time.Duration) gin.Handler
 		if count > limit {
 			retryAfterSec := max(1, (ttlMs+999)/1000)
 			c.Header("Retry-After", strconv.FormatInt(retryAfterSec, 10))
-			handler.WriteError(c, http.StatusTooManyRequests, "RATE_LIMITED", "too many booking attempts, please slow down")
+			handler.WriteError(c, http.StatusTooManyRequests, "RATE_LIMITED", "too many attempts, please slow down")
 			return
 		}
 

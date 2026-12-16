@@ -61,4 +61,5 @@ type User struct {
 	PasswordHash string    `json:"password_hash"`
 	Role         string    `json:"role"`
 	CreatedAt    time.Time `json:"created_at"`
+	Name         string    `json:"name"`
 }

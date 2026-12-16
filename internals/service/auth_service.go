@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/mail"
 	"strings"
 	"time"
 
@@ -37,6 +38,37 @@ type refreshSession struct {
 	UserID    uuid.UUID `json:"user_id"`
 	Role      string    `json:"role"`
 	TokenHash string    `json:"token_hash"`
+}
+
+type UserProfile struct {
+	ID uuid.UUID `json:"id"`
+	Email string `json:"email"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type UpdateProfileInput struct { 
+	Name *string `json:"name"`
+	Email *string `json:"email" binding:"omitempty,email"` // same rule as Login, or the user can't log back in
+	CurrentPassword string `json:"current_password"`
+}
+
+func checkEmailChange(u sqlc.User, newEmail, currentPassword string) error {
+	if newEmail == u.Email {
+		return nil
+	}
+	if currentPassword == "" {
+		return domain.ErrInvalidInput
+	}
+	if !auth.VerifyPassword(currentPassword, u.PasswordHash) {
+		return domain.ErrUnauthorized
+	}
+	return nil
+}
+
+func userSessionKey(userID uuid.UUID) string {
+	return "user_sessions:" + userID.String()
 }
 
 func NewAuthService(store repository.Store, rdb *redis.Client, jwtSecret string) *AuthService {
@@ -105,7 +137,7 @@ func (s *AuthService) Login(ctx context.Context, email, password, clientIP strin
 
 	familyID := uuid.NewString()
 
-	tokens, err := s.issueTokenPair(ctx, user.ID, user.Role, familyID)
+	tokens, err := s.issueTokenPair(ctx, user.ID, user.Role, familyID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +188,11 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefresh, clientIP string) 
 	incomingHash := auth.HashToken(secret)
 
 	if subtle.ConstantTimeCompare([]byte(incomingHash), []byte(sess.TokenHash)) != 1 {
-		if err := s.redis.Del(ctx, key).Err(); err != nil {
+		if _, err := s.redis.TxPipelined(ctx, func(p redis.Pipeliner) error {
+			p.Del(ctx, key)
+			p.SRem(ctx, userSessionKey(sess.UserID), familyID)
+			return nil
+		}); err != nil {
 			return nil, fmt.Errorf("revoke reused refresh session: %w", err)
 		}
 		if err := outbox.Write(ctx, s.store, outbox.TopicAuthEvents, sess.UserID.String(), "auth.token_reused", map[string]any{
@@ -172,7 +208,7 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefresh, clientIP string) 
 		}
 		return nil, domain.ErrUnauthorized
 	}
-	return s.issueTokenPair(ctx, sess.UserID, sess.Role, familyID)
+	return s.issueTokenPair(ctx, sess.UserID, sess.Role, familyID, true)
 }
 
 func (s *AuthService) Logout(ctx context.Context, rawRefresh string) error {
@@ -181,10 +217,24 @@ func (s *AuthService) Logout(ctx context.Context, rawRefresh string) error {
 		return nil
 	}
 
-	return s.redis.Del(ctx, "session:"+familyID).Err()
+	raw, err := s.redis.GetDel(ctx, "session:"+familyID).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+	var sess refreshSession
+
+	if json.Unmarshal(raw, &sess) == nil {
+		_ = s.redis.SRem(ctx, userSessionKey(sess.UserID), familyID).Err()
+	}
+
+	return nil
 }
 
-func (s *AuthService) issueTokenPair(ctx context.Context, userID uuid.UUID, role, familyID string) (*TokenPair, error) {
+func (s *AuthService) issueTokenPair(ctx context.Context, userID uuid.UUID, role, familyID string, rotate bool) (*TokenPair, error) {
 	access, err := auth.GenerateAccessToken(s.jwtSecret, userID, role)
 	if err != nil {
 		return nil, err
@@ -208,8 +258,22 @@ func (s *AuthService) issueTokenPair(ctx context.Context, userID uuid.UUID, role
 		return nil, err
 	}
 
-	if err := s.redis.Set(ctx, "session:"+familyID, raw, refreshTTL).Err(); err != nil {
+	var rotated *redis.BoolCmd
+	if _, err := s.redis.TxPipelined(ctx, func(p redis.Pipeliner) error {
+		if rotate {
+			// XX: a session revoked since Refresh read it must not be recreated
+			rotated = p.SetXX(ctx, "session:"+familyID, raw, refreshTTL)
+		} else {
+			p.Set(ctx, "session:"+familyID, raw, refreshTTL)
+		}
+		p.SAdd(ctx, userSessionKey(userID), familyID)
+		p.Expire(ctx, userSessionKey(userID), refreshTTL)
+		return nil
+	}); err != nil {
 		return nil, fmt.Errorf("store refresh session: %w", err)
+	}
+	if rotate && !rotated.Val() {
+		return nil, domain.ErrUnauthorized
 	}
 
 	return &TokenPair{
@@ -217,4 +281,164 @@ func (s *AuthService) issueTokenPair(ctx context.Context, userID uuid.UUID, role
 		RefreshToken: familyID + "." + secret,
 		ExpiresInSec: 900,
 	}, nil
+}
+
+func (s *AuthService) GetProfile(ctx context.Context, userID uuid.UUID) (*UserProfile, error) {
+	u, err := s.store.GetUserByID(ctx, userID)
+
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows){
+			return nil, domain.ErrNotFound
+		}
+		return nil, err
+	}
+
+	return &UserProfile{
+		ID: u.ID,
+		Email: u.Email,
+		Name: u.Name,
+		Role: u.Role,
+		CreatedAt: u.CreatedAt,
+	}, nil
+}
+
+func (s *AuthService) UpdateProfile(ctx context.Context, userID uuid.UUID, in UpdateProfileInput) (*UserProfile, error) {
+	if in.Name == nil && in.Email == nil {
+		return nil , domain.ErrInvalidInput
+	}
+
+	var updated sqlc.User
+
+	err := s.store.ExecTx(ctx, func(q *sqlc.Queries) error {
+		u, err := q.GetUserByIDForUpdate(ctx, userID)
+
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows){
+				return domain.ErrNotFound
+			}
+
+			return err
+		}
+
+		name := u.Name
+		if in.Name != nil {
+			name = strings.TrimSpace(*in.Name)
+			if len(name) > 100 {
+				return domain.ErrInvalidInput
+			}
+		}
+
+		email := u.Email
+
+		if in.Email != nil {
+			normalized := strings.ToLower(strings.TrimSpace(*in.Email))
+			addr, err := mail.ParseAddress(normalized)
+			if err != nil || addr.Address != normalized {
+				return domain.ErrInvalidInput
+			}
+			if err := checkEmailChange(u, normalized, in.CurrentPassword); err != nil {
+				return err
+			}
+			email = normalized
+		}
+
+		updated, err = q.UpdateUserProfile(ctx, sqlc.UpdateUserProfileParams{
+			ID: userID,
+			Name: name,
+			Email: email,
+		})
+
+		if err != nil {
+			return err
+		}
+
+		return outbox.Write(ctx, q, outbox.TopicAuthEvents, updated.ID.String(), "user.profile_updated", map[string]any {
+			"user_id" : updated.ID,
+			"email" : updated.Email,
+			"name" : updated.Name,
+			"updated_at" : time.Now().UTC(),
+		})
+	})
+
+	if err != nil {
+		return nil, err
+	}
+
+	return &UserProfile{
+		ID: updated.ID,
+		Email: updated.Email,
+		Name: updated.Name,
+		Role: updated.Role,
+		CreatedAt: updated.CreatedAt,
+	}, nil
+}
+
+func (s *AuthService) ChangePassword(ctx context.Context, userID uuid.UUID, currentPassword, newPassword, clientIP string) (*TokenPair, error) {
+	if len(newPassword) < 8 || len(newPassword) > 72 || currentPassword == newPassword {
+		return nil , domain.ErrInvalidInput
+	}
+
+	u, err := s.store.GetUserByID(ctx, userID)
+
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrNotFound
+		}
+
+		return nil, err
+	}
+
+	if !auth.VerifyPassword(currentPassword, u.PasswordHash) {
+		return nil, domain.ErrUnauthorized
+	}
+
+	newHash, err := auth.HashPassword(newPassword) 
+
+	if err != nil {
+		return nil, err
+	}
+
+	err = s.store.ExecTx(ctx, func(q *sqlc.Queries) error {
+		if err := q.UpdateUserPassword(ctx, sqlc.UpdateUserPasswordParams{
+			ID: userID,
+			PasswordHash: newHash,
+		}); err != nil {
+			return err
+		}
+
+		if err := outbox.Write(ctx, q, outbox.TopicAuthEvents, userID.String(), "auth.password_changed", map[string]any {
+			"user_id": userID,
+			"client_ip" : clientIP,
+			"changed_at": time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
+
+		// before commit: if Redis fails, the password change rolls back
+		return s.revokeAllSessions(ctx, userID)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return s.issueTokenPair(ctx, u.ID, u.Role, uuid.NewString(), false)
+}
+
+func (s *AuthService) revokeAllSessions(ctx context.Context, userID uuid.UUID) error {
+	setKey := userSessionKey(userID)
+
+	familyIDs, err := s.redis.SMembers(ctx, setKey).Result()
+
+	if err != nil {
+		return fmt.Errorf("fetch user session: %w", err)
+	}
+
+	keys := make([]string, 0, len(familyIDs) + 1)
+
+	for _, fid := range familyIDs {
+		keys = append(keys, "session:" + fid)
+	}
+	keys = append(keys, setKey)
+
+	return s.redis.Del(ctx, keys...).Err()
 }

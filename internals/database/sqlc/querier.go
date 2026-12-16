@@ -30,6 +30,8 @@ type Querier interface {
 	GetTicketTierForUpdate(ctx context.Context, id uuid.UUID) (GetTicketTierForUpdateRow, error)
 	GetUnpublishedOutboxEvents(ctx context.Context) ([]GetUnpublishedOutboxEventsRow, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
+	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
+	GetUserByIDForUpdate(ctx context.Context, id uuid.UUID) (User, error)
 	IncrementAvailableSeats(ctx context.Context, arg IncrementAvailableSeatsParams) error
 	InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventParams) error
 	ListBookingsByUser(ctx context.Context, userID uuid.UUID) ([]ListBookingsByUserRow, error)
@@ -42,6 +44,8 @@ type Querier interface {
 	UpdateBookingStatus(ctx context.Context, arg UpdateBookingStatusParams) (Booking, error)
 	UpdateEvent(ctx context.Context, arg UpdateEventParams) (Event, error)
 	UpdateTicketTier(ctx context.Context, arg UpdateTicketTierParams) (TicketTier, error)
+	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
+	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
 }
 
 var _ Querier = (*Queries)(nil)

@@ -1,12 +1,34 @@
 -- name: CreateUser :one
 INSERT INTO users (email, password_hash, role)
 VALUES ($1, $2, $3)
-RETURNING id, email, password_hash, role, created_at;
+RETURNING id, email, password_hash, role, created_at, name;
 
 -- name: GetUserByEmail :one
-SELECT id, email, password_hash, role, created_at
+SELECT id, email, password_hash, role, created_at, name
 FROM users
 WHERE email = $1;
+
+-- name: GetUserByID :one
+SELECT id, email, password_hash, role, created_at, name
+FROM users
+WHERE id = $1;
+
+-- name: GetUserByIDForUpdate :one
+SELECT id, email, password_hash, role, created_at, name
+FROM users
+WHERE id = $1
+FOR UPDATE;
+
+-- name: UpdateUserProfile :one
+UPDATE users
+SET name = $2, email = $3
+WHERE id = $1
+RETURNING id, email, password_hash, role, created_at, name;
+
+-- name: UpdateUserPassword :exec
+UPDATE users
+SET password_hash = $2
+WHERE id = $1;
 
 -- name: CreateEvent :one
 INSERT INTO events (organizer_id, title, description, venue, starts_at)
