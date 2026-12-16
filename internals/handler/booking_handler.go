@@ -88,3 +88,41 @@ func (h *BookingHandler) ListMine(c *gin.Context) {
 	})
 
 }
+
+func (h *BookingHandler) Cancel(c *gin.Context) {
+	bookingID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		RespondError(c, domain.ErrInvalidInput)
+		return
+	}
+
+	userID := c.MustGet("user_id").(uuid.UUID)
+
+	booking, err := h.svc.CancelBooking(c.Request.Context(), userID, bookingID)
+
+	if err != nil {
+		RespondError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK,booking)
+}
+
+func (h *BookingHandler) Pay(c *gin.Context) {
+	bookingID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		RespondError(c, domain.ErrInvalidInput)
+		return 
+	}
+
+	userID := c.MustGet("user_id").(uuid.UUID)
+
+	intent, err := h.svc.CreatePaymentIntent(c.Request.Context(), userID, bookingID)
+
+	if err != nil {
+		RespondError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, intent)
+}

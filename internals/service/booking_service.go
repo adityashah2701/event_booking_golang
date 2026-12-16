@@ -31,6 +31,15 @@ type ReserveResult struct {
 	Replayed bool         `json:"-"`
 }
 
+type PaymentIntent struct {
+	PaymentIntentID string    `json:"payment_intent_id"`
+	BookingID       uuid.UUID `json:"booking_id"`
+	AmountCents     int64     `json:"amount_cents"`
+	Currency        string    `json:"currency"`
+	Status          string    `json:"status"`
+	ExpiresAt       time.Time `json:"expires_at"`
+}
+
 func NewBookingService(store repository.Store, rdb *redis.Client) *BookingService {
 	return &BookingService{
 		store: store,
@@ -155,7 +164,7 @@ func (s *BookingService) ReserveSeats(
 	return &ReserveResult{Booking: booking, Replayed: false}, nil
 }
 
-func (s *BookingService) GetBooking(ctx context.Context, userID, bookingID uuid.UUID) (sqlc.Booking, error) {
+func (s *BookingService) GetBooking(ctx context.Context, userID, bookingID uuid.UUID) (sqlc.GetBookingByIDForUserRow, error) {
 	booking, err := s.store.GetBookingByIDForUser(ctx, sqlc.GetBookingByIDForUserParams{
 		ID:     bookingID,
 		UserID: userID,
@@ -163,15 +172,15 @@ func (s *BookingService) GetBooking(ctx context.Context, userID, bookingID uuid.
 
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return sqlc.Booking{}, domain.ErrNotFound
+			return sqlc.GetBookingByIDForUserRow{}, domain.ErrNotFound
 		}
-		return sqlc.Booking{}, err
+		return sqlc.GetBookingByIDForUserRow{}, err
 	}
 
 	return booking, nil
 }
 
-func (s *BookingService) ListMyBooking(ctx context.Context, userID uuid.UUID) ([]sqlc.Booking, error) {
+func (s *BookingService) ListMyBooking(ctx context.Context, userID uuid.UUID) ([]sqlc.ListBookingsByUserRow, error) {
 	bookings, err := s.store.ListBookingsByUser(ctx, userID)
 
 	if err != nil {
@@ -179,7 +188,7 @@ func (s *BookingService) ListMyBooking(ctx context.Context, userID uuid.UUID) ([
 	}
 
 	if bookings == nil {
-		return []sqlc.Booking{}, nil
+		return []sqlc.ListBookingsByUserRow{}, nil
 	}
 	return bookings, nil
 }
@@ -298,6 +307,29 @@ func (s *BookingService) FinalizePayment(ctx context.Context, bookingID uuid.UUI
 				"reason":      "late_payment_seats_unavailable",
 				"flagged_at":  time.Now().UTC(),
 			})
+		case "USER_CANCELLED":
+			if !succeeded {
+				return nil
+			}
+
+			// Seats were released on cancel and must not be re-taken: the money goes back.
+			updated, err := q.UpdateBookingStatus(ctx, sqlc.UpdateBookingStatusParams{
+				ID:     booking.ID,
+				Status: "REFUND_REQUIRED",
+			})
+			if err != nil {
+				return err
+			}
+
+			return outbox.Write(ctx, q, outbox.TopicBookingEvents, updated.ID.String(), "booking.refund_required", map[string]any{
+				"booking_id":  updated.ID,
+				"user_id":     updated.UserID,
+				"tier_id":     updated.TierID,
+				"quantity":    updated.Quantity,
+				"total_cents": updated.TotalCents,
+				"reason":      "payment_after_user_cancel",
+				"flagged_at":  time.Now().UTC(),
+			})
 		default:
 			return nil
 		}
@@ -311,4 +343,192 @@ func (s *BookingService) FinalizePayment(ctx context.Context, bookingID uuid.UUI
 	}
 
 	return nil
+}
+
+func (s *BookingService) CancelBooking(ctx context.Context, userID, bookingID uuid.UUID) (sqlc.GetBookingByIDForUserRow, error) {
+	var (
+		result            sqlc.GetBookingByIDForUserRow
+		invalidateEventID uuid.UUID
+	)
+
+	err := s.store.ExecTx(ctx, func(q *sqlc.Queries) error {
+		b, err := q.GetBookingForUserForUpdate(ctx, sqlc.GetBookingForUserForUpdateParams{
+			ID:     bookingID,
+			UserID: userID,
+		})
+
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return domain.ErrNotFound
+			}
+			return err
+		}
+
+		var nextStatus string
+
+		switch b.Status {
+		case "PENDING":
+			nextStatus = "USER_CANCELLED"
+		case "CONFIRMED":
+			if !b.EventStartsAt.After(time.Now().UTC()) {
+				return domain.ErrEventAlreadyStarted
+			}
+			nextStatus = "REFUND_REQUIRED"
+		default:
+			return domain.ErrInvalidBookingState
+		}
+		updated, err := q.UpdateBookingStatus(ctx, sqlc.UpdateBookingStatusParams{
+			ID:     b.ID,
+			Status: nextStatus,
+		})
+
+		if err != nil {
+			return err
+		}
+
+		if err := q.IncrementAvailableSeats(ctx, sqlc.IncrementAvailableSeatsParams{
+			Quantity: b.Quantity,
+			ID:       b.TierID,
+		}); err != nil {
+			return err
+		}
+
+		now := time.Now().UTC()
+		refundNeeded := nextStatus == "REFUND_REQUIRED"
+
+		if err := outbox.Write(ctx, q, outbox.TopicBookingEvents, updated.ID.String(), "booking.cancelled", map[string]any{
+			"booking_id":      updated.ID,
+			"user_id":         updated.UserID,
+			"event_id":        b.EventID,
+			"tier_id":         updated.TierID,
+			"quantity":        updated.Quantity,
+			"reason":          "user_cancelled",
+			"refund_required": refundNeeded,
+			"cancelled_at":    now,
+		}); err != nil {
+			return err
+		}
+
+		if refundNeeded {
+			if err := outbox.Write(ctx, q, outbox.TopicBookingEvents, updated.ID.String(), "booking.refund_required", map[string]any{
+				"booking_id":  updated.ID,
+				"user_id":     updated.UserID,
+				"event_id":    b.EventID,
+				"tier_id":     updated.TierID,
+				"quantity":    updated.Quantity,
+				"total_cents": updated.TotalCents,
+				"reason":      "user_cancelled",
+				"flagged_at":  now,
+			}); err != nil {
+				return err
+			}
+		}
+
+		invalidateEventID = b.EventID
+
+		result = sqlc.GetBookingByIDForUserRow{
+			ID: updated.ID,
+			UserID: updated.UserID,
+			TierID: updated.TierID,
+			Quantity: updated.Quantity,
+			TotalCents: updated.TotalCents,
+			Status: updated.Status,
+			IdemKey: updated.IdemKey,
+			PaymentIntentID: b.PaymentIntentID,
+			ExpiresAt: updated.ExpiresAt,
+			CreatedAt: updated.CreatedAt,
+			EventID: b.EventID,
+			TierName: b.TierName,
+			EventTitle: b.EventTitle,
+			EventVenue: b.EventVenue,
+			EventStartsAt: b.EventStartsAt,
+		}
+		return nil
+	})
+
+	if err != nil {
+		return sqlc.GetBookingByIDForUserRow{}, err
+	}
+
+	if invalidateEventID != uuid.Nil {
+		_ = s.redis.Del(ctx, eventCacheKey(invalidateEventID)).Err()
+	}
+
+	return result, nil
+}
+
+func (s *BookingService) CreatePaymentIntent(ctx context.Context, userID, bookingID uuid.UUID) (*PaymentIntent, error) {
+	var intent *PaymentIntent
+
+	err := s.store.ExecTx(ctx, func(q *sqlc.Queries) error {
+		b, err := q.GetBookingForUserForUpdate(ctx, sqlc.GetBookingForUserForUpdateParams{
+			ID: bookingID,
+			UserID: userID,
+		})
+
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return domain.ErrNotFound
+			}
+
+			return err
+		}
+
+		if b.Status != "PENDING" {
+			return domain.ErrInvalidBookingState
+		}
+
+		now := time.Now().UTC()
+		if !b.ExpiresAt.After(now) {
+			return domain.ErrBookingExpired
+		}
+
+		if !b.EventStartsAt.After(now) {
+			return domain.ErrEventAlreadyStarted
+		}
+
+		if b.PaymentIntentID != "" {
+			intent = &PaymentIntent{
+				PaymentIntentID: b.PaymentIntentID,
+				BookingID: b.ID,
+				AmountCents: b.TotalCents,
+				Currency: "INR",
+				Status: "requires_payment_method",
+				ExpiresAt: b.ExpiresAt,
+			}
+			return nil
+		}
+		intentID := "pi_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+		if _, err := q.SetBookingPaymentIntent(ctx, sqlc.SetBookingPaymentIntentParams{
+			ID: b.ID,
+			PaymentIntentID: intentID,
+		}); err != nil {
+			return err
+		}
+
+		if err := outbox.Write(ctx, q, outbox.TopicBookingEvents, b.ID.String(),"payment.intent_created",map[string]any{
+			"payment_intent_id": intentID,
+			"booking_id":        b.ID,
+			"user_id":           b.UserID,
+			"amount_cents":      b.TotalCents,
+			"currency":          "INR",
+			"created_at":        now,
+		}); err != nil {
+			return err
+		}
+		intent = &PaymentIntent{
+			PaymentIntentID: intentID,
+			BookingID: b.ID,
+			AmountCents: b.TotalCents,
+			Currency: "INR",
+			Status: "requires_payment_method",
+			ExpiresAt: b.ExpiresAt,
+		}
+		return nil
+	})	
+	if err != nil {
+		return nil ,err
+	}
+
+	return intent, nil
 }

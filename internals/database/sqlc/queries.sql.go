@@ -15,7 +15,7 @@ import (
 const createBooking = `-- name: CreateBooking :one
 INSERT INTO bookings (user_id, tier_id, quantity, total_cents, status, idem_key, expires_at)
 VALUES ($1, $2, $3, $4, 'PENDING', $5, $6)
-RETURNING id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
+RETURNING id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at, payment_intent_id
 `
 
 type CreateBookingParams struct {
@@ -47,6 +47,7 @@ func (q *Queries) CreateBooking(ctx context.Context, arg CreateBookingParams) (B
 		&i.IdemKey,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.PaymentIntentID,
 	)
 	return i, err
 }
@@ -160,9 +161,26 @@ func (q *Queries) DecrementAvailableSeats(ctx context.Context, arg DecrementAvai
 }
 
 const getBookingByIDForUser = `-- name: GetBookingByIDForUser :one
-SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
-FROM bookings
-WHERE id = $1 AND user_id = $2
+SELECT
+    b.id,
+    b.user_id,
+    b.tier_id,
+    b.quantity,
+    b.total_cents,
+    b.status,
+    b.idem_key,
+    b.payment_intent_id,
+    b.expires_at,
+    b.created_at,
+    t.event_id,
+    t.name AS tier_name,
+    e.title AS event_title,
+    e.venue AS event_venue,
+    e.starts_at AS event_starts_at
+FROM bookings b
+JOIN ticket_tiers t ON t.id = b.tier_id
+JOIN events e ON e.id = t.event_id
+WHERE b.id = $1 AND b.user_id = $2
 `
 
 type GetBookingByIDForUserParams struct {
@@ -170,9 +188,27 @@ type GetBookingByIDForUserParams struct {
 	UserID uuid.UUID `json:"user_id"`
 }
 
-func (q *Queries) GetBookingByIDForUser(ctx context.Context, arg GetBookingByIDForUserParams) (Booking, error) {
+type GetBookingByIDForUserRow struct {
+	ID              uuid.UUID `json:"id"`
+	UserID          uuid.UUID `json:"user_id"`
+	TierID          uuid.UUID `json:"tier_id"`
+	Quantity        int32     `json:"quantity"`
+	TotalCents      int64     `json:"total_cents"`
+	Status          string    `json:"status"`
+	IdemKey         string    `json:"idem_key"`
+	PaymentIntentID string    `json:"payment_intent_id"`
+	ExpiresAt       time.Time `json:"expires_at"`
+	CreatedAt       time.Time `json:"created_at"`
+	EventID         uuid.UUID `json:"event_id"`
+	TierName        string    `json:"tier_name"`
+	EventTitle      string    `json:"event_title"`
+	EventVenue      string    `json:"event_venue"`
+	EventStartsAt   time.Time `json:"event_starts_at"`
+}
+
+func (q *Queries) GetBookingByIDForUser(ctx context.Context, arg GetBookingByIDForUserParams) (GetBookingByIDForUserRow, error) {
 	row := q.db.QueryRow(ctx, getBookingByIDForUser, arg.ID, arg.UserID)
-	var i Booking
+	var i GetBookingByIDForUserRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
@@ -181,14 +217,20 @@ func (q *Queries) GetBookingByIDForUser(ctx context.Context, arg GetBookingByIDF
 		&i.TotalCents,
 		&i.Status,
 		&i.IdemKey,
+		&i.PaymentIntentID,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.EventID,
+		&i.TierName,
+		&i.EventTitle,
+		&i.EventVenue,
+		&i.EventStartsAt,
 	)
 	return i, err
 }
 
 const getBookingByIdemKey = `-- name: GetBookingByIdemKey :one
-SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
+SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at, payment_intent_id
 FROM bookings
 WHERE user_id = $1 AND idem_key = $2
 `
@@ -211,12 +253,13 @@ func (q *Queries) GetBookingByIdemKey(ctx context.Context, arg GetBookingByIdemK
 		&i.IdemKey,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.PaymentIntentID,
 	)
 	return i, err
 }
 
 const getBookingForUpdate = `-- name: GetBookingForUpdate :one
-SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
+SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at, payment_intent_id
 FROM bookings
 WHERE id = $1
 FOR UPDATE
@@ -235,6 +278,77 @@ func (q *Queries) GetBookingForUpdate(ctx context.Context, id uuid.UUID) (Bookin
 		&i.IdemKey,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.PaymentIntentID,
+	)
+	return i, err
+}
+
+const getBookingForUserForUpdate = `-- name: GetBookingForUserForUpdate :one
+SELECT
+    b.id,
+    b.user_id,
+    b.tier_id,
+    b.quantity,
+    b.total_cents,
+    b.status,
+    b.idem_key,
+    b.payment_intent_id,
+    b.expires_at,
+    b.created_at,
+    t.event_id,
+    t.name AS tier_name,
+    e.title AS event_title,
+    e.venue AS event_venue,
+    e.starts_at AS event_starts_at
+FROM bookings b
+JOIN ticket_tiers t ON t.id = b.tier_id
+JOIN events e ON e.id = t.event_id
+WHERE b.id = $1 AND b.user_id = $2
+FOR UPDATE OF b
+`
+
+type GetBookingForUserForUpdateParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+type GetBookingForUserForUpdateRow struct {
+	ID              uuid.UUID `json:"id"`
+	UserID          uuid.UUID `json:"user_id"`
+	TierID          uuid.UUID `json:"tier_id"`
+	Quantity        int32     `json:"quantity"`
+	TotalCents      int64     `json:"total_cents"`
+	Status          string    `json:"status"`
+	IdemKey         string    `json:"idem_key"`
+	PaymentIntentID string    `json:"payment_intent_id"`
+	ExpiresAt       time.Time `json:"expires_at"`
+	CreatedAt       time.Time `json:"created_at"`
+	EventID         uuid.UUID `json:"event_id"`
+	TierName        string    `json:"tier_name"`
+	EventTitle      string    `json:"event_title"`
+	EventVenue      string    `json:"event_venue"`
+	EventStartsAt   time.Time `json:"event_starts_at"`
+}
+
+func (q *Queries) GetBookingForUserForUpdate(ctx context.Context, arg GetBookingForUserForUpdateParams) (GetBookingForUserForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getBookingForUserForUpdate, arg.ID, arg.UserID)
+	var i GetBookingForUserForUpdateRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TierID,
+		&i.Quantity,
+		&i.TotalCents,
+		&i.Status,
+		&i.IdemKey,
+		&i.PaymentIntentID,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.EventID,
+		&i.TierName,
+		&i.EventTitle,
+		&i.EventVenue,
+		&i.EventStartsAt,
 	)
 	return i, err
 }
@@ -460,22 +574,57 @@ func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventPa
 }
 
 const listBookingsByUser = `-- name: ListBookingsByUser :many
-SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
-FROM bookings
-WHERE user_id = $1
-ORDER BY created_at DESC
+SELECT
+    b.id,
+    b.user_id,
+    b.tier_id,
+    b.quantity,
+    b.total_cents,
+    b.status,
+    b.idem_key,
+    b.payment_intent_id,
+    b.expires_at,
+    b.created_at,
+    t.event_id,
+    t.name AS tier_name,
+    e.title AS event_title,
+    e.venue AS event_venue,
+    e.starts_at AS event_starts_at
+FROM bookings b
+JOIN ticket_tiers t ON t.id = b.tier_id
+JOIN events e ON e.id = t.event_id
+WHERE b.user_id = $1
+ORDER BY b.created_at DESC
 LIMIT 50
 `
 
-func (q *Queries) ListBookingsByUser(ctx context.Context, userID uuid.UUID) ([]Booking, error) {
+type ListBookingsByUserRow struct {
+	ID              uuid.UUID `json:"id"`
+	UserID          uuid.UUID `json:"user_id"`
+	TierID          uuid.UUID `json:"tier_id"`
+	Quantity        int32     `json:"quantity"`
+	TotalCents      int64     `json:"total_cents"`
+	Status          string    `json:"status"`
+	IdemKey         string    `json:"idem_key"`
+	PaymentIntentID string    `json:"payment_intent_id"`
+	ExpiresAt       time.Time `json:"expires_at"`
+	CreatedAt       time.Time `json:"created_at"`
+	EventID         uuid.UUID `json:"event_id"`
+	TierName        string    `json:"tier_name"`
+	EventTitle      string    `json:"event_title"`
+	EventVenue      string    `json:"event_venue"`
+	EventStartsAt   time.Time `json:"event_starts_at"`
+}
+
+func (q *Queries) ListBookingsByUser(ctx context.Context, userID uuid.UUID) ([]ListBookingsByUserRow, error) {
 	rows, err := q.db.Query(ctx, listBookingsByUser, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Booking
+	var items []ListBookingsByUserRow
 	for rows.Next() {
-		var i Booking
+		var i ListBookingsByUserRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,
@@ -484,8 +633,14 @@ func (q *Queries) ListBookingsByUser(ctx context.Context, userID uuid.UUID) ([]B
 			&i.TotalCents,
 			&i.Status,
 			&i.IdemKey,
+			&i.PaymentIntentID,
 			&i.ExpiresAt,
 			&i.CreatedAt,
+			&i.EventID,
+			&i.TierName,
+			&i.EventTitle,
+			&i.EventVenue,
+			&i.EventStartsAt,
 		); err != nil {
 			return nil, err
 		}
@@ -585,11 +740,41 @@ func (q *Queries) MarkOutboxEventPublished(ctx context.Context, id uuid.UUID) er
 	return err
 }
 
+const setBookingPaymentIntent = `-- name: SetBookingPaymentIntent :one
+UPDATE bookings
+SET payment_intent_id = $2
+WHERE id = $1
+RETURNING id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at, payment_intent_id
+`
+
+type SetBookingPaymentIntentParams struct {
+	ID              uuid.UUID `json:"id"`
+	PaymentIntentID string    `json:"payment_intent_id"`
+}
+
+func (q *Queries) SetBookingPaymentIntent(ctx context.Context, arg SetBookingPaymentIntentParams) (Booking, error) {
+	row := q.db.QueryRow(ctx, setBookingPaymentIntent, arg.ID, arg.PaymentIntentID)
+	var i Booking
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TierID,
+		&i.Quantity,
+		&i.TotalCents,
+		&i.Status,
+		&i.IdemKey,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.PaymentIntentID,
+	)
+	return i, err
+}
+
 const updateBookingStatus = `-- name: UpdateBookingStatus :one
 UPDATE bookings
 SET status = $2
 WHERE id = $1
-RETURNING id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
+RETURNING id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at, payment_intent_id
 `
 
 type UpdateBookingStatusParams struct {
@@ -610,6 +795,7 @@ func (q *Queries) UpdateBookingStatus(ctx context.Context, arg UpdateBookingStat
 		&i.IdemKey,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.PaymentIntentID,
 	)
 	return i, err
 }

@@ -55,10 +55,10 @@ WHERE id = sqlc.arg(id);
 -- name: CreateBooking :one
 INSERT INTO bookings (user_id, tier_id, quantity, total_cents, status, idem_key, expires_at)
 VALUES ($1, $2, $3, $4, 'PENDING', $5, $6)
-RETURNING id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at;
+RETURNING id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at, payment_intent_id;
 
 -- name: GetBookingForUpdate :one
-SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
+SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at, payment_intent_id
 FROM bookings
 WHERE id = $1
 FOR UPDATE;
@@ -67,7 +67,7 @@ FOR UPDATE;
 UPDATE bookings
 SET status = $2
 WHERE id = $1
-RETURNING id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at;
+RETURNING id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at, payment_intent_id;
 
 -- name: GetExpiredPendingBookings :many
 SELECT id, user_id, tier_id, quantity
@@ -102,23 +102,86 @@ ORDER BY starts_at ASC, id ASC
 LIMIT sqlc.arg(page_limit)::int;
 
 -- name: GetBookingByIdemKey :one
-SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
+SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at, payment_intent_id
 FROM bookings
 WHERE user_id = $1 AND idem_key = $2;
 
 -- name: GetBookingByIDForUser :one
-SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
-FROM bookings
-WHERE id = $1 AND user_id = $2;
+SELECT
+    b.id,
+    b.user_id,
+    b.tier_id,
+    b.quantity,
+    b.total_cents,
+    b.status,
+    b.idem_key,
+    b.payment_intent_id,
+    b.expires_at,
+    b.created_at,
+    t.event_id,
+    t.name AS tier_name,
+    e.title AS event_title,
+    e.venue AS event_venue,
+    e.starts_at AS event_starts_at
+FROM bookings b
+JOIN ticket_tiers t ON t.id = b.tier_id
+JOIN events e ON e.id = t.event_id
+WHERE b.id = $1 AND b.user_id = $2;
 
 -- name: ListBookingsByUser :many
-SELECT id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at
-FROM bookings
-WHERE user_id = $1
-ORDER BY created_at DESC
+SELECT
+    b.id,
+    b.user_id,
+    b.tier_id,
+    b.quantity,
+    b.total_cents,
+    b.status,
+    b.idem_key,
+    b.payment_intent_id,
+    b.expires_at,
+    b.created_at,
+    t.event_id,
+    t.name AS tier_name,
+    e.title AS event_title,
+    e.venue AS event_venue,
+    e.starts_at AS event_starts_at
+FROM bookings b
+JOIN ticket_tiers t ON t.id = b.tier_id
+JOIN events e ON e.id = t.event_id
+WHERE b.user_id = $1
+ORDER BY b.created_at DESC
 LIMIT 50;
 
 -- name: GetTicketTierByID :one
 SELECT id, event_id, name, price_cents, total_seats, available_seats
 FROM ticket_tiers
 WHERE id = $1;
+
+-- name: GetBookingForUserForUpdate :one
+SELECT
+    b.id,
+    b.user_id,
+    b.tier_id,
+    b.quantity,
+    b.total_cents,
+    b.status,
+    b.idem_key,
+    b.payment_intent_id,
+    b.expires_at,
+    b.created_at,
+    t.event_id,
+    t.name AS tier_name,
+    e.title AS event_title,
+    e.venue AS event_venue,
+    e.starts_at AS event_starts_at
+FROM bookings b
+JOIN ticket_tiers t ON t.id = b.tier_id
+JOIN events e ON e.id = t.event_id
+WHERE b.id = $1 AND b.user_id = $2
+FOR UPDATE OF b;
+
+-- name: SetBookingPaymentIntent :one
+UPDATE bookings
+SET payment_intent_id = $2
+WHERE id = $1
+RETURNING id, user_id, tier_id, quantity, total_cents, status, idem_key, expires_at, created_at, payment_intent_id;

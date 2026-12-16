@@ -224,7 +224,7 @@ paths:
                 properties:
                   bookings:
                     type: array
-                    items: { $ref: "#/components/schemas/Booking" }
+                    items: { $ref: "#/components/schemas/BookingDetail" }
   /bookings/{id}:
     get:
       tags: [bookings]
@@ -237,8 +237,49 @@ paths:
           description: OK
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Booking" }
+              schema: { $ref: "#/components/schemas/BookingDetail" }
         "404": { $ref: "#/components/responses/Error" }
+  /bookings/{id}/cancel:
+    post:
+      tags: [bookings]
+      summary: Cancel one of my bookings
+      description: >-
+        Releases the seats. A PENDING booking becomes USER_CANCELLED. A CONFIRMED booking
+        becomes REFUND_REQUIRED and can only be cancelled before the event starts.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Cancelled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookingDetail" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /bookings/{id}/pay:
+    post:
+      tags: [bookings]
+      summary: Get or create the payment intent for a booking
+      description: >-
+        Idempotent: repeated calls return the same payment_intent_id. Returns 409 if the booking
+        is not PENDING or the event has started, and 410 if the hold has expired.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Payment intent
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentIntent" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
   /webhooks/payments:
     post:
       tags: [webhooks]
@@ -346,7 +387,7 @@ components:
             type: object
             properties:
               event: { $ref: "#/components/schemas/Event" }
-              tier:
+              tiers:
                 type: array
                 items: { $ref: "#/components/schemas/TicketTier" }
   schemas:
@@ -377,7 +418,27 @@ components:
         tier_id: { type: string, format: uuid }
         quantity: { type: integer }
         total_cents: { type: integer, format: int64 }
-        status: { type: string, enum: [PENDING, CONFIRMED, CANCELLED, EXPIRED] }
+        status: { type: string, enum: [PENDING, CONFIRMED, CANCELLED, USER_CANCELLED, EXPIRED, REFUND_REQUIRED, REFUNDED] }
         idem_key: { type: string }
+        payment_intent_id: { type: string, description: Empty until /pay is called }
         expires_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
+    BookingDetail:
+      allOf:
+        - $ref: "#/components/schemas/Booking"
+        - type: object
+          properties:
+            event_id: { type: string, format: uuid }
+            tier_name: { type: string }
+            event_title: { type: string }
+            event_venue: { type: string }
+            event_starts_at: { type: string, format: date-time }
+    PaymentIntent:
+      type: object
+      properties:
+        payment_intent_id: { type: string }
+        booking_id: { type: string, format: uuid }
+        amount_cents: { type: integer, format: int64 }
+        currency: { type: string, example: INR }
+        status: { type: string, enum: [requires_payment_method] }
+        expires_at: { type: string, format: date-time }

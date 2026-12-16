@@ -12,15 +12,16 @@ import (
 )
 
 type Booking struct {
-	ID         uuid.UUID `json:"id"`
-	UserID     uuid.UUID `json:"user_id"`
-	TierID     uuid.UUID `json:"tier_id"`
-	Quantity   int32     `json:"quantity"`
-	TotalCents int64     `json:"total_cents"`
-	Status     string    `json:"status"`
-	IdemKey    string    `json:"idem_key"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID              uuid.UUID `json:"id"`
+	UserID          uuid.UUID `json:"user_id"`
+	TierID          uuid.UUID `json:"tier_id"`
+	Quantity        int32     `json:"quantity"`
+	TotalCents      int64     `json:"total_cents"`
+	Status          string    `json:"status"`
+	IdemKey         string    `json:"idem_key"`
+	ExpiresAt       time.Time `json:"expires_at"`
+	CreatedAt       time.Time `json:"created_at"`
+	PaymentIntentID string    `json:"payment_intent_id"`
 }
 
 type Event struct {

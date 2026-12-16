@@ -34,7 +34,7 @@ type TierInput struct {
 
 type EventDetail struct {
 	Event sqlc.Event        `json:"event"`
-	Tiers []sqlc.TicketTier `json:"tier"`
+	Tiers []sqlc.TicketTier `json:"tiers"`
 }
 
 type EventPage struct {
@@ -50,7 +50,7 @@ func NewEventService(store repository.Store, rdb *redis.Client) *EventService {
 }
 
 func eventCacheKey(eventID uuid.UUID) string {
-	return fmt.Sprintf("event:details:%s", eventID)
+	return fmt.Sprintf("event:details:v2:%s", eventID)
 }
 
 func (s *EventService) CreateEvent(ctx context.Context, orgID uuid.UUID, title, desc, venue string, startsAt time.Time, tiers []TierInput) (*EventDetail, error) {

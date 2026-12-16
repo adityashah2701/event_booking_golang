@@ -16,9 +16,10 @@ type Querier interface {
 	CreateTicketTier(ctx context.Context, arg CreateTicketTierParams) (TicketTier, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DecrementAvailableSeats(ctx context.Context, arg DecrementAvailableSeatsParams) error
-	GetBookingByIDForUser(ctx context.Context, arg GetBookingByIDForUserParams) (Booking, error)
+	GetBookingByIDForUser(ctx context.Context, arg GetBookingByIDForUserParams) (GetBookingByIDForUserRow, error)
 	GetBookingByIdemKey(ctx context.Context, arg GetBookingByIdemKeyParams) (Booking, error)
 	GetBookingForUpdate(ctx context.Context, id uuid.UUID) (Booking, error)
+	GetBookingForUserForUpdate(ctx context.Context, arg GetBookingForUserForUpdateParams) (GetBookingForUserForUpdateRow, error)
 	GetEventByID(ctx context.Context, id uuid.UUID) (Event, error)
 	GetExpiredPendingBookings(ctx context.Context) ([]GetExpiredPendingBookingsRow, error)
 	GetTicketTierByID(ctx context.Context, id uuid.UUID) (TicketTier, error)
@@ -27,10 +28,11 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	IncrementAvailableSeats(ctx context.Context, arg IncrementAvailableSeatsParams) error
 	InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventParams) error
-	ListBookingsByUser(ctx context.Context, userID uuid.UUID) ([]Booking, error)
+	ListBookingsByUser(ctx context.Context, userID uuid.UUID) ([]ListBookingsByUserRow, error)
 	ListTiersByEvent(ctx context.Context, eventID uuid.UUID) ([]TicketTier, error)
 	ListUpcomingEvents(ctx context.Context, arg ListUpcomingEventsParams) ([]Event, error)
 	MarkOutboxEventPublished(ctx context.Context, id uuid.UUID) error
+	SetBookingPaymentIntent(ctx context.Context, arg SetBookingPaymentIntentParams) (Booking, error)
 	UpdateBookingStatus(ctx context.Context, arg UpdateBookingStatusParams) (Booking, error)
 	UpdateEvent(ctx context.Context, arg UpdateEventParams) (Event, error)
 }

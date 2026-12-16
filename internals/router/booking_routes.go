@@ -15,5 +15,7 @@ func registerBookingRoutes(v1 *gin.RouterGroup, deps Deps) {
 		bookings.POST("", middleware.RateLimit(deps.Redis, 5, time.Minute), deps.BookingHandler.Reserve)
 		bookings.GET("", deps.BookingHandler.ListMine)
 		bookings.GET("/:id", deps.BookingHandler.GetByID)
+		bookings.POST("/:id/cancel",deps.BookingHandler.Cancel)
+		bookings.POST("/:id/pay", deps.BookingHandler.Pay)
 	}
 }
