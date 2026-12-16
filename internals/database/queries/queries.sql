@@ -36,10 +36,11 @@ WHERE event_id = $1
 ORDER BY price_cents ASC;
 
 -- name: GetTicketTierForUpdate :one
-SELECT id, event_id, name, price_cents, total_seats, available_seats
-FROM ticket_tiers
-WHERE id = $1
-FOR UPDATE;
+SELECT t.id, t.event_id, t.name, t.price_cents, t.total_seats, t.available_seats, e.starts_at AS event_starts_at
+FROM ticket_tiers t
+JOIN events e ON e.id = t.event_id
+WHERE t.id = $1
+FOR UPDATE OF t;
 
 -- name: DecrementAvailableSeats :exec
 UPDATE ticket_tiers

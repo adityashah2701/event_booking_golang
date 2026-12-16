@@ -321,15 +321,26 @@ func (q *Queries) GetTicketTierByID(ctx context.Context, id uuid.UUID) (TicketTi
 }
 
 const getTicketTierForUpdate = `-- name: GetTicketTierForUpdate :one
-SELECT id, event_id, name, price_cents, total_seats, available_seats
-FROM ticket_tiers
-WHERE id = $1
-FOR UPDATE
+SELECT t.id, t.event_id, t.name, t.price_cents, t.total_seats, t.available_seats, e.starts_at AS event_starts_at
+FROM ticket_tiers t
+JOIN events e ON e.id = t.event_id
+WHERE t.id = $1
+FOR UPDATE OF t
 `
 
-func (q *Queries) GetTicketTierForUpdate(ctx context.Context, id uuid.UUID) (TicketTier, error) {
+type GetTicketTierForUpdateRow struct {
+	ID             uuid.UUID `json:"id"`
+	EventID        uuid.UUID `json:"event_id"`
+	Name           string    `json:"name"`
+	PriceCents     int64     `json:"price_cents"`
+	TotalSeats     int32     `json:"total_seats"`
+	AvailableSeats int32     `json:"available_seats"`
+	EventStartsAt  time.Time `json:"event_starts_at"`
+}
+
+func (q *Queries) GetTicketTierForUpdate(ctx context.Context, id uuid.UUID) (GetTicketTierForUpdateRow, error) {
 	row := q.db.QueryRow(ctx, getTicketTierForUpdate, id)
-	var i TicketTier
+	var i GetTicketTierForUpdateRow
 	err := row.Scan(
 		&i.ID,
 		&i.EventID,
@@ -337,6 +348,7 @@ func (q *Queries) GetTicketTierForUpdate(ctx context.Context, id uuid.UUID) (Tic
 		&i.PriceCents,
 		&i.TotalSeats,
 		&i.AvailableSeats,
+		&i.EventStartsAt,
 	)
 	return i, err
 }

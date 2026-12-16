@@ -36,6 +36,7 @@ func RespondError(c *gin.Context, err error) {
 			return
 		case "23503":
 			WriteError(c, http.StatusBadRequest, "INVALID_REFERENCE", "reference resource does not exist")
+			return
 		}
 	}
 
@@ -50,6 +51,8 @@ func RespondError(c *gin.Context, err error) {
 		WriteError(c, http.StatusNotFound, "NOT_FOUND", err.Error())
 	case errors.Is(err, domain.ErrSoldOut):
 		WriteError(c, http.StatusConflict, "SOLD_OUT", err.Error())
+	case errors.Is(err, domain.ErrEventAlreadyStarted):
+		WriteError(c, http.StatusConflict, "EVENT_ALREADY_STARTED", err.Error())
 	case errors.Is(err, domain.ErrDuplicateRequest), errors.Is(err, domain.ErrConflict):
 		WriteError(c, http.StatusConflict, "CONFLICT", err.Error())
 	default:

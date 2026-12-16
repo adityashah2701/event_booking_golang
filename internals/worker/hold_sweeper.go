@@ -13,6 +13,8 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+const holdSweeperBatchSize = 100
+
 type HoldSweeper struct {
 	store repository.Store
 	redis *redis.Client
@@ -34,11 +36,18 @@ func (s *HoldSweeper) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			released, err := s.sweepBatch(ctx)
-			if err != nil {
-				slog.ErrorContext(ctx, "hold sweeper failed", "err", err)
-			} else if released > 0 {
-				slog.InfoContext(ctx, "swept expired seat holds", "released_booking", released)
+			for ctx.Err() == nil {
+				released, err := s.sweepBatch(ctx)
+				if err != nil {
+					slog.ErrorContext(ctx, "hold sweeper failed", "err", err)
+					break
+				}
+				if released > 0 {
+					slog.InfoContext(ctx, "swept expired seat holds", "released_booking", released)
+				}
+				if released < holdSweeperBatchSize {
+					break
+				}
 			}
 
 		}
@@ -52,7 +61,7 @@ func (s *HoldSweeper) sweepBatch(ctx context.Context) (int, error) {
 	err := s.store.ExecTx(ctx, func(q *sqlc.Queries) error {
 		var err error
 		expired, err = q.GetExpiredPendingBookings(ctx)
-		if err != nil {
+		if err != nil || len(expired) == 0 {
 			return err
 		}
 

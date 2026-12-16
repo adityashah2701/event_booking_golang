@@ -22,7 +22,7 @@ type Querier interface {
 	GetEventByID(ctx context.Context, id uuid.UUID) (Event, error)
 	GetExpiredPendingBookings(ctx context.Context) ([]GetExpiredPendingBookingsRow, error)
 	GetTicketTierByID(ctx context.Context, id uuid.UUID) (TicketTier, error)
-	GetTicketTierForUpdate(ctx context.Context, id uuid.UUID) (TicketTier, error)
+	GetTicketTierForUpdate(ctx context.Context, id uuid.UUID) (GetTicketTierForUpdateRow, error)
 	GetUnpublishedOutboxEvents(ctx context.Context) ([]GetUnpublishedOutboxEventsRow, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	IncrementAvailableSeats(ctx context.Context, arg IncrementAvailableSeatsParams) error

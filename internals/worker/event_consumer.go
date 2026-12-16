@@ -39,17 +39,44 @@ func (c *EventConsumer) Run(ctx context.Context) {
 			slog.ErrorContext(ctx, "kafka fetch error", "topic", topic, "partition", partition, "error", err)
 		})
 
-		fetches.EachRecord(func(rec *kgo.Record) {
-			c.processWithRetry(ctx, rec)
-		})
+		var commitable []*kgo.Record
+		rewinds := make(map[string]map[int32]kgo.EpochOffset)
 
-		if err := c.consumer.CommitUncommittedOffsets(ctx); err != nil || ctx.Err() != nil {
-			slog.ErrorContext(ctx, "commit kafka offsets failed", "err", err)
+		fetches.EachPartition(func(p kgo.FetchTopicPartition) {
+			for _, rec := range p.Records {
+				err := c.processWithRetry(ctx, rec)
+				if err != nil {
+					if rewinds[p.Topic] == nil {
+						rewinds[p.Topic] = make(map[int32]kgo.EpochOffset)
+					}
+
+					rewinds[p.Topic][p.Partition] = kgo.EpochOffset{
+						Epoch:  rec.LeaderEpoch,
+						Offset: rec.Offset,
+					}
+					break
+				}
+				commitable = append(commitable, rec)
+			}
+		})
+		if len(commitable) > 0 {
+			if err := c.consumer.CommitRecords(ctx, commitable...); err != nil {
+				slog.ErrorContext(ctx, "commit kafka offset failed", "err", err)
+			}
+		}
+
+		if len(rewinds) > 0 {
+			c.consumer.SetOffsets(rewinds)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(1 * time.Second):
+			}
 		}
 	}
 }
 
-func (c *EventConsumer) processWithRetry(ctx context.Context, rec *kgo.Record) {
+func (c *EventConsumer) processWithRetry(ctx context.Context, rec *kgo.Record) error {
 	const maxAttempts = 3
 	var lastErr error
 
@@ -58,21 +85,29 @@ func (c *EventConsumer) processWithRetry(ctx context.Context, rec *kgo.Record) {
 			lastErr = err
 			slog.WarnContext(ctx, "event processing attempt failed",
 				"topic", rec.Topic,
+				"partition", rec.Partition,
+				"offset", rec.Offset,
 				"attempt", attempt,
 				"err", err,
 			)
 			select {
 			case <-ctx.Done():
-				return
+				return ctx.Err()
 			case <-time.After(time.Duration(attempt*200) * time.Millisecond):
 
 			}
 			continue
 		}
-		return
+		return nil
 	}
 
-	slog.ErrorContext(ctx, "routing failed message to DLQ", "original_topic", rec.Topic, "key", string(rec.Key), "err", lastErr)
+	slog.ErrorContext(ctx, "routing failed message to DLQ",
+		"original_topic", rec.Topic,
+		"partition", rec.Partition,
+		"offset", rec.Offset,
+		"key", string(rec.Key),
+		"err", lastErr,
+	)
 
 	dlqHeaders := append([]kgo.RecordHeader{}, rec.Headers...)
 	dlqHeaders = append(dlqHeaders,
@@ -86,8 +121,15 @@ func (c *EventConsumer) processWithRetry(ctx context.Context, rec *kgo.Record) {
 		Value:   rec.Value,
 		Headers: dlqHeaders,
 	}).FirstErr(); err != nil {
-		slog.ErrorContext(ctx, "DLQ publish failed", "original_topic", rec.Topic, "err", err)
+		slog.ErrorContext(ctx, "DLQ publish failed",
+			"original_topic", rec.Topic,
+			"partition", rec.Partition,
+			"offset", rec.Offset,
+			"err", err,
+		)
+		return fmt.Errorf("publish to DLQ: %w", err)
 	}
+	return nil
 }
 
 func (c *EventConsumer) dispatch(ctx context.Context, rec *kgo.Record) error {
@@ -105,7 +147,8 @@ func (c *EventConsumer) dispatch(ctx context.Context, rec *kgo.Record) error {
 	case kafka.TopicCatalogEvents:
 		slog.InfoContext(ctx, "handled catalog event", "event_type", eventType, "request_id", requestID, "event_id", payload["event_id"])
 	case kafka.TopicBookingEvents:
-		if eventType == "booking.confirmed" {
+		switch eventType {
+		case "booking.confirmed":
 			bookingID := fmt.Sprintf("%v", payload["booking_id"])
 			ticketSignature := c.signTicket(bookingID)
 			slog.InfoContext(ctx, "generated signed QR ticket & dispatched email",
@@ -114,14 +157,21 @@ func (c *EventConsumer) dispatch(ctx context.Context, rec *kgo.Record) error {
 				"qr_signature", ticketSignature[:16]+"...",
 				"request_id", requestID,
 			)
-			return nil
+		case "booking.refund_required":
+			slog.WarnContext(ctx, "refund required for late payment on expired booking",
+				"booking_id", payload["booking_id"],
+				"user_id", payload["user_id"],
+				"total_cents", payload["total_cents"],
+				"reason", payload["reason"],
+				"request_id", requestID,
+			)
+		default:
+			slog.InfoContext(ctx, "handled booking lifecycle event",
+				"event_type", eventType,
+				"booking_id", payload["booking_id"],
+				"request_id", requestID,
+			)
 		}
-		slog.InfoContext(ctx, "handled booking lifecycle event",
-			"event_type", eventType,
-			"booking_id", payload["booking_id"],
-			"request_id", requestID,
-		)
-		//slog.InfoContext(ctx, "handled auth event", "event_type", eventType, "request_id", requestID, "user_id", payload["user_id"])
 	}
 	return nil
 }
