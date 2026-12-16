@@ -100,7 +100,7 @@ func (s *HoldSweeper) sweepBatch(ctx context.Context) (int, error) {
 
 	for tierID := range tierIDs {
 		if tier, err := s.store.GetTicketTierByID(ctx, tierID); err == nil {
-			_ = s.redis.Del(ctx, fmt.Sprintf("event:details:%s", tier.EventID)).Err()
+			_ = s.redis.Del(ctx, fmt.Sprintf("event:details:v2:%s", tier.EventID)).Err()
 		}
 	}
 

@@ -11,16 +11,20 @@ import (
 )
 
 type Querier interface {
+	CancelEvent(ctx context.Context, id uuid.UUID) (Event, error)
 	CreateBooking(ctx context.Context, arg CreateBookingParams) (Booking, error)
 	CreateEvent(ctx context.Context, arg CreateEventParams) (Event, error)
 	CreateTicketTier(ctx context.Context, arg CreateTicketTierParams) (TicketTier, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DecrementAvailableSeats(ctx context.Context, arg DecrementAvailableSeatsParams) error
+	GetActiveBookingsForEventForUpdate(ctx context.Context, eventID uuid.UUID) ([]GetActiveBookingsForEventForUpdateRow, error)
 	GetBookingByIDForUser(ctx context.Context, arg GetBookingByIDForUserParams) (GetBookingByIDForUserRow, error)
 	GetBookingByIdemKey(ctx context.Context, arg GetBookingByIdemKeyParams) (Booking, error)
 	GetBookingForUpdate(ctx context.Context, id uuid.UUID) (Booking, error)
 	GetBookingForUserForUpdate(ctx context.Context, arg GetBookingForUserForUpdateParams) (GetBookingForUserForUpdateRow, error)
 	GetEventByID(ctx context.Context, id uuid.UUID) (Event, error)
+	GetEventForUpdate(ctx context.Context, id uuid.UUID) (Event, error)
+	GetEventStatusForBookingForShare(ctx context.Context, id uuid.UUID) (string, error)
 	GetExpiredPendingBookings(ctx context.Context) ([]GetExpiredPendingBookingsRow, error)
 	GetTicketTierByID(ctx context.Context, id uuid.UUID) (TicketTier, error)
 	GetTicketTierForUpdate(ctx context.Context, id uuid.UUID) (GetTicketTierForUpdateRow, error)
@@ -29,12 +33,15 @@ type Querier interface {
 	IncrementAvailableSeats(ctx context.Context, arg IncrementAvailableSeatsParams) error
 	InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventParams) error
 	ListBookingsByUser(ctx context.Context, userID uuid.UUID) ([]ListBookingsByUserRow, error)
+	ListEventBookings(ctx context.Context, arg ListEventBookingsParams) ([]ListEventBookingsRow, error)
+	ListEventsByOrganizer(ctx context.Context, organizerID uuid.UUID) ([]ListEventsByOrganizerRow, error)
 	ListTiersByEvent(ctx context.Context, eventID uuid.UUID) ([]TicketTier, error)
 	ListUpcomingEvents(ctx context.Context, arg ListUpcomingEventsParams) ([]Event, error)
 	MarkOutboxEventPublished(ctx context.Context, id uuid.UUID) error
 	SetBookingPaymentIntent(ctx context.Context, arg SetBookingPaymentIntentParams) (Booking, error)
 	UpdateBookingStatus(ctx context.Context, arg UpdateBookingStatusParams) (Booking, error)
 	UpdateEvent(ctx context.Context, arg UpdateEventParams) (Event, error)
+	UpdateTicketTier(ctx context.Context, arg UpdateTicketTierParams) (TicketTier, error)
 }
 
 var _ Querier = (*Queries)(nil)

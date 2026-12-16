@@ -11,6 +11,8 @@ var (
 	ErrInvalidBookingState = errors.New("booking cannot be modified in its current state")
 	ErrBookingExpired      = errors.New("booking hold has expired")
 	ErrEventAlreadyStarted = errors.New("event has already been started or ended")
+	ErrEventCancelled	   = errors.New("event has been cancelled")
+	ErrTierCapacityTooLow  = errors.New("total seats cannot be less than already reserved seats")
 	ErrDuplicateRequest    = errors.New("duplicate idompotent request in progress")
 	ErrInvalidInput        = errors.New("invalid request payload")
 )

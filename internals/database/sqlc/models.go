@@ -32,6 +32,7 @@ type Event struct {
 	Venue       string    `json:"venue"`
 	StartsAt    time.Time `json:"starts_at"`
 	CreatedAt   time.Time `json:"created_at"`
+	Status      string    `json:"status"`
 }
 
 type OutboxEvent struct {

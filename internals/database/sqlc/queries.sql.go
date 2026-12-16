@@ -12,6 +12,29 @@ import (
 	"github.com/google/uuid"
 )
 
+const cancelEvent = `-- name: CancelEvent :one
+UPDATE events
+SET status = 'CANCELLED'
+WHERE id = $1
+RETURNING id, organizer_id, title, description, venue, starts_at, created_at, status
+`
+
+func (q *Queries) CancelEvent(ctx context.Context, id uuid.UUID) (Event, error) {
+	row := q.db.QueryRow(ctx, cancelEvent, id)
+	var i Event
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizerID,
+		&i.Title,
+		&i.Description,
+		&i.Venue,
+		&i.StartsAt,
+		&i.CreatedAt,
+		&i.Status,
+	)
+	return i, err
+}
+
 const createBooking = `-- name: CreateBooking :one
 INSERT INTO bookings (user_id, tier_id, quantity, total_cents, status, idem_key, expires_at)
 VALUES ($1, $2, $3, $4, 'PENDING', $5, $6)
@@ -55,7 +78,7 @@ func (q *Queries) CreateBooking(ctx context.Context, arg CreateBookingParams) (B
 const createEvent = `-- name: CreateEvent :one
 INSERT INTO events (organizer_id, title, description, venue, starts_at)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, organizer_id, title, description, venue, starts_at, created_at
+RETURNING id, organizer_id, title, description, venue, starts_at, created_at, status
 `
 
 type CreateEventParams struct {
@@ -83,6 +106,7 @@ func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (Event
 		&i.Venue,
 		&i.StartsAt,
 		&i.CreatedAt,
+		&i.Status,
 	)
 	return i, err
 }
@@ -158,6 +182,50 @@ type DecrementAvailableSeatsParams struct {
 func (q *Queries) DecrementAvailableSeats(ctx context.Context, arg DecrementAvailableSeatsParams) error {
 	_, err := q.db.Exec(ctx, decrementAvailableSeats, arg.Quantity, arg.ID)
 	return err
+}
+
+const getActiveBookingsForEventForUpdate = `-- name: GetActiveBookingsForEventForUpdate :many
+SELECT b.id, b.user_id, b.tier_id, b.quantity, b.total_cents, b.status
+FROM bookings b
+JOIN ticket_tiers t ON t.id = b.tier_id
+WHERE t.event_id = $1 AND b.status IN ('PENDING', 'CONFIRMED')
+FOR UPDATE OF b
+`
+
+type GetActiveBookingsForEventForUpdateRow struct {
+	ID         uuid.UUID `json:"id"`
+	UserID     uuid.UUID `json:"user_id"`
+	TierID     uuid.UUID `json:"tier_id"`
+	Quantity   int32     `json:"quantity"`
+	TotalCents int64     `json:"total_cents"`
+	Status     string    `json:"status"`
+}
+
+func (q *Queries) GetActiveBookingsForEventForUpdate(ctx context.Context, eventID uuid.UUID) ([]GetActiveBookingsForEventForUpdateRow, error) {
+	rows, err := q.db.Query(ctx, getActiveBookingsForEventForUpdate, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetActiveBookingsForEventForUpdateRow
+	for rows.Next() {
+		var i GetActiveBookingsForEventForUpdateRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.TierID,
+			&i.Quantity,
+			&i.TotalCents,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getBookingByIDForUser = `-- name: GetBookingByIDForUser :one
@@ -299,7 +367,8 @@ SELECT
     t.name AS tier_name,
     e.title AS event_title,
     e.venue AS event_venue,
-    e.starts_at AS event_starts_at
+    e.starts_at AS event_starts_at,
+    e.status AS event_status
 FROM bookings b
 JOIN ticket_tiers t ON t.id = b.tier_id
 JOIN events e ON e.id = t.event_id
@@ -328,6 +397,7 @@ type GetBookingForUserForUpdateRow struct {
 	EventTitle      string    `json:"event_title"`
 	EventVenue      string    `json:"event_venue"`
 	EventStartsAt   time.Time `json:"event_starts_at"`
+	EventStatus     string    `json:"event_status"`
 }
 
 func (q *Queries) GetBookingForUserForUpdate(ctx context.Context, arg GetBookingForUserForUpdateParams) (GetBookingForUserForUpdateRow, error) {
@@ -349,12 +419,13 @@ func (q *Queries) GetBookingForUserForUpdate(ctx context.Context, arg GetBooking
 		&i.EventTitle,
 		&i.EventVenue,
 		&i.EventStartsAt,
+		&i.EventStatus,
 	)
 	return i, err
 }
 
 const getEventByID = `-- name: GetEventByID :one
-SELECT id, organizer_id, title, description, venue, starts_at, created_at
+SELECT id, organizer_id, title, description, venue, starts_at, created_at, status
 FROM events
 WHERE id = $1
 `
@@ -370,8 +441,48 @@ func (q *Queries) GetEventByID(ctx context.Context, id uuid.UUID) (Event, error)
 		&i.Venue,
 		&i.StartsAt,
 		&i.CreatedAt,
+		&i.Status,
 	)
 	return i, err
+}
+
+const getEventForUpdate = `-- name: GetEventForUpdate :one
+SELECT id, organizer_id, title, description, venue, starts_at, created_at, status
+FROM events
+WHERE id = $1
+FOR UPDATE
+`
+
+func (q *Queries) GetEventForUpdate(ctx context.Context, id uuid.UUID) (Event, error) {
+	row := q.db.QueryRow(ctx, getEventForUpdate, id)
+	var i Event
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizerID,
+		&i.Title,
+		&i.Description,
+		&i.Venue,
+		&i.StartsAt,
+		&i.CreatedAt,
+		&i.Status,
+	)
+	return i, err
+}
+
+const getEventStatusForBookingForShare = `-- name: GetEventStatusForBookingForShare :one
+SELECT e.status
+FROM bookings b
+JOIN ticket_tiers t ON t.id = b.tier_id
+JOIN events e ON e.id = t.event_id
+WHERE b.id = $1
+FOR SHARE OF e
+`
+
+func (q *Queries) GetEventStatusForBookingForShare(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getEventStatusForBookingForShare, id)
+	var status string
+	err := row.Scan(&status)
+	return status, err
 }
 
 const getExpiredPendingBookings = `-- name: GetExpiredPendingBookings :many
@@ -435,7 +546,8 @@ func (q *Queries) GetTicketTierByID(ctx context.Context, id uuid.UUID) (TicketTi
 }
 
 const getTicketTierForUpdate = `-- name: GetTicketTierForUpdate :one
-SELECT t.id, t.event_id, t.name, t.price_cents, t.total_seats, t.available_seats, e.starts_at AS event_starts_at
+SELECT t.id, t.event_id, t.name, t.price_cents, t.total_seats, t.available_seats,
+       e.starts_at AS event_starts_at, e.status AS event_status
 FROM ticket_tiers t
 JOIN events e ON e.id = t.event_id
 WHERE t.id = $1
@@ -450,6 +562,7 @@ type GetTicketTierForUpdateRow struct {
 	TotalSeats     int32     `json:"total_seats"`
 	AvailableSeats int32     `json:"available_seats"`
 	EventStartsAt  time.Time `json:"event_starts_at"`
+	EventStatus    string    `json:"event_status"`
 }
 
 func (q *Queries) GetTicketTierForUpdate(ctx context.Context, id uuid.UUID) (GetTicketTierForUpdateRow, error) {
@@ -463,6 +576,7 @@ func (q *Queries) GetTicketTierForUpdate(ctx context.Context, id uuid.UUID) (Get
 		&i.TotalSeats,
 		&i.AvailableSeats,
 		&i.EventStartsAt,
+		&i.EventStatus,
 	)
 	return i, err
 }
@@ -652,6 +766,153 @@ func (q *Queries) ListBookingsByUser(ctx context.Context, userID uuid.UUID) ([]L
 	return items, nil
 }
 
+const listEventBookings = `-- name: ListEventBookings :many
+SELECT
+    b.id,
+    b.user_id,
+    u.email AS buyer_email,
+    b.tier_id,
+    t.name AS tier_name,
+    b.quantity,
+    b.total_cents,
+    b.status,
+    b.expires_at,
+    b.created_at
+FROM bookings b
+JOIN ticket_tiers t ON t.id = b.tier_id
+JOIN users u ON u.id = b.user_id
+WHERE t.event_id = $1
+  AND ($2::text = '' OR b.status = $2::text)
+  AND (NOT $3::bool
+       OR (b.created_at, b.id) < ($4::timestamptz, $5::uuid))
+ORDER BY b.created_at DESC, b.id DESC
+LIMIT $6::int
+`
+
+type ListEventBookingsParams struct {
+	EventID         uuid.UUID `json:"event_id"`
+	StatusFilter    string    `json:"status_filter"`
+	HasCursor       bool      `json:"has_cursor"`
+	CursorCreatedAt time.Time `json:"cursor_created_at"`
+	CursorID        uuid.UUID `json:"cursor_id"`
+	PageLimit       int32     `json:"page_limit"`
+}
+
+type ListEventBookingsRow struct {
+	ID         uuid.UUID `json:"id"`
+	UserID     uuid.UUID `json:"user_id"`
+	BuyerEmail string    `json:"buyer_email"`
+	TierID     uuid.UUID `json:"tier_id"`
+	TierName   string    `json:"tier_name"`
+	Quantity   int32     `json:"quantity"`
+	TotalCents int64     `json:"total_cents"`
+	Status     string    `json:"status"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+func (q *Queries) ListEventBookings(ctx context.Context, arg ListEventBookingsParams) ([]ListEventBookingsRow, error) {
+	rows, err := q.db.Query(ctx, listEventBookings,
+		arg.EventID,
+		arg.StatusFilter,
+		arg.HasCursor,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEventBookingsRow
+	for rows.Next() {
+		var i ListEventBookingsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.BuyerEmail,
+			&i.TierID,
+			&i.TierName,
+			&i.Quantity,
+			&i.TotalCents,
+			&i.Status,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEventsByOrganizer = `-- name: ListEventsByOrganizer :many
+SELECT
+    e.id,
+    e.organizer_id,
+    e.title,
+    e.description,
+    e.venue,
+    e.starts_at,
+    e.status,
+    e.created_at,
+    COALESCE(SUM(t.total_seats), 0)::bigint AS total_seats,
+    COALESCE(SUM(t.total_seats - t.available_seats), 0)::bigint AS reserved_seats
+FROM events e
+LEFT JOIN ticket_tiers t ON t.event_id = e.id
+WHERE e.organizer_id = $1
+GROUP BY e.id
+ORDER BY e.created_at DESC
+LIMIT 50
+`
+
+type ListEventsByOrganizerRow struct {
+	ID            uuid.UUID `json:"id"`
+	OrganizerID   uuid.UUID `json:"organizer_id"`
+	Title         string    `json:"title"`
+	Description   string    `json:"description"`
+	Venue         string    `json:"venue"`
+	StartsAt      time.Time `json:"starts_at"`
+	Status        string    `json:"status"`
+	CreatedAt     time.Time `json:"created_at"`
+	TotalSeats    int64     `json:"total_seats"`
+	ReservedSeats int64     `json:"reserved_seats"`
+}
+
+func (q *Queries) ListEventsByOrganizer(ctx context.Context, organizerID uuid.UUID) ([]ListEventsByOrganizerRow, error) {
+	rows, err := q.db.Query(ctx, listEventsByOrganizer, organizerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEventsByOrganizerRow
+	for rows.Next() {
+		var i ListEventsByOrganizerRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrganizerID,
+			&i.Title,
+			&i.Description,
+			&i.Venue,
+			&i.StartsAt,
+			&i.Status,
+			&i.CreatedAt,
+			&i.TotalSeats,
+			&i.ReservedSeats,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTiersByEvent = `-- name: ListTiersByEvent :many
 SELECT id, event_id, name, price_cents, total_seats, available_seats
 FROM ticket_tiers
@@ -687,22 +948,59 @@ func (q *Queries) ListTiersByEvent(ctx context.Context, eventID uuid.UUID) ([]Ti
 }
 
 const listUpcomingEvents = `-- name: ListUpcomingEvents :many
-SELECT id, organizer_id, title, description, venue, starts_at, created_at
-FROM events
-WHERE starts_at >= NOW()
-  AND (starts_at, id) > ($1::timestamptz, $2::uuid)
-ORDER BY starts_at ASC, id ASC
-LIMIT $3::int
+SELECT e.id, e.organizer_id, e.title, e.description, e.venue, e.starts_at, e.created_at, e.status
+FROM events e
+WHERE e.status = 'ACTIVE'
+  AND e.starts_at >= NOW()
+  AND (e.starts_at, e.id) > ($1::timestamptz, $2::uuid)
+  AND (
+      $3::text = ''
+      OR e.title ILIKE '%' || $3::text || '%'
+      OR e.description ILIKE '%' || $3::text || '%'
+  )
+  AND (
+      $4::text = ''
+      OR e.venue ILIKE '%' || $4::text || '%'
+  )
+  AND (NOT $5::bool OR e.starts_at >= $6::timestamptz)
+  AND (NOT $7::bool OR e.starts_at <= $8::timestamptz)
+  AND (
+      $9::bigint < 0
+      OR EXISTS (
+          SELECT 1 FROM ticket_tiers t
+          WHERE t.event_id = e.id AND t.price_cents <= $9::bigint
+      )
+  )
+ORDER BY e.starts_at ASC, e.id ASC
+LIMIT $10::int
 `
 
 type ListUpcomingEventsParams struct {
 	CursorStartsAt time.Time `json:"cursor_starts_at"`
 	CursorID       uuid.UUID `json:"cursor_id"`
+	SearchQuery    string    `json:"search_query"`
+	VenueFilter    string    `json:"venue_filter"`
+	HasFrom        bool      `json:"has_from"`
+	FromTime       time.Time `json:"from_time"`
+	HasTo          bool      `json:"has_to"`
+	ToTime         time.Time `json:"to_time"`
+	MaxPriceCents  int64     `json:"max_price_cents"`
 	PageLimit      int32     `json:"page_limit"`
 }
 
 func (q *Queries) ListUpcomingEvents(ctx context.Context, arg ListUpcomingEventsParams) ([]Event, error) {
-	rows, err := q.db.Query(ctx, listUpcomingEvents, arg.CursorStartsAt, arg.CursorID, arg.PageLimit)
+	rows, err := q.db.Query(ctx, listUpcomingEvents,
+		arg.CursorStartsAt,
+		arg.CursorID,
+		arg.SearchQuery,
+		arg.VenueFilter,
+		arg.HasFrom,
+		arg.FromTime,
+		arg.HasTo,
+		arg.ToTime,
+		arg.MaxPriceCents,
+		arg.PageLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -718,6 +1016,7 @@ func (q *Queries) ListUpcomingEvents(ctx context.Context, arg ListUpcomingEvents
 			&i.Venue,
 			&i.StartsAt,
 			&i.CreatedAt,
+			&i.Status,
 		); err != nil {
 			return nil, err
 		}
@@ -804,7 +1103,7 @@ const updateEvent = `-- name: UpdateEvent :one
 UPDATE events
 SET title = $2, description = $3, venue = $4, starts_at = $5
 WHERE id = $1 AND organizer_id = $6
-RETURNING id, organizer_id, title, description, venue, starts_at, created_at
+RETURNING id, organizer_id, title, description, venue, starts_at, created_at, status
 `
 
 type UpdateEventParams struct {
@@ -834,6 +1133,44 @@ func (q *Queries) UpdateEvent(ctx context.Context, arg UpdateEventParams) (Event
 		&i.Venue,
 		&i.StartsAt,
 		&i.CreatedAt,
+		&i.Status,
+	)
+	return i, err
+}
+
+const updateTicketTier = `-- name: UpdateTicketTier :one
+UPDATE ticket_tiers
+SET name = $2, price_cents = $3, total_seats = $4, available_seats = $5
+WHERE id = $1 AND event_id = $6
+RETURNING id, event_id, name, price_cents, total_seats, available_seats
+`
+
+type UpdateTicketTierParams struct {
+	ID             uuid.UUID `json:"id"`
+	Name           string    `json:"name"`
+	PriceCents     int64     `json:"price_cents"`
+	TotalSeats     int32     `json:"total_seats"`
+	AvailableSeats int32     `json:"available_seats"`
+	EventID        uuid.UUID `json:"event_id"`
+}
+
+func (q *Queries) UpdateTicketTier(ctx context.Context, arg UpdateTicketTierParams) (TicketTier, error) {
+	row := q.db.QueryRow(ctx, updateTicketTier,
+		arg.ID,
+		arg.Name,
+		arg.PriceCents,
+		arg.TotalSeats,
+		arg.AvailableSeats,
+		arg.EventID,
+	)
+	var i TicketTier
+	err := row.Scan(
+		&i.ID,
+		&i.EventID,
+		&i.Name,
+		&i.PriceCents,
+		&i.TotalSeats,
+		&i.AvailableSeats,
 	)
 	return i, err
 }

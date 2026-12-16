@@ -53,6 +53,10 @@ func RespondError(c *gin.Context, err error) {
 		WriteError(c, http.StatusConflict, "SOLD_OUT", err.Error())
 	case errors.Is(err, domain.ErrEventAlreadyStarted):
 		WriteError(c, http.StatusConflict, "EVENT_ALREADY_STARTED", err.Error())
+	case errors.Is(err, domain.ErrEventCancelled):
+		WriteError(c, http.StatusConflict, "EVENT_CANCELLED", err.Error())
+	case errors.Is(err, domain.ErrTierCapacityTooLow):
+		WriteError(c, http.StatusConflict, "TIER_CAPACITY_TOO_LOW", err.Error())
 	case errors.Is(err, domain.ErrInvalidBookingState):
 		WriteError(c, http.StatusConflict, "INVALID_BOOKING_STATE", err.Error())
 	case errors.Is(err, domain.ErrBookingExpired):

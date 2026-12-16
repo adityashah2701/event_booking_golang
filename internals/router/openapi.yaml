@@ -158,6 +158,11 @@ paths:
     patch:
       tags: [events]
       summary: Update an event you organize
+      description: >-
+        Partial update: only the fields sent are changed. `starts_at` must be in the future and
+        cannot be changed once the event has started (409 EVENT_ALREADY_STARTED); other fields
+        of a started event can still be edited. A cancelled event cannot be edited
+        (409 EVENT_CANCELLED).
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -173,8 +178,10 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/EventDetail" }
         "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /bookings:
     post:
       tags: [bookings]

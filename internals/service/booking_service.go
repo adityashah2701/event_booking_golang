@@ -102,6 +102,9 @@ func (s *BookingService) ReserveSeats(
 			}
 			return err
 		}
+		if tier.EventStatus != "ACTIVE" {
+			return domain.ErrEventCancelled
+		}
 
 		if !tier.EventStartsAt.After(time.Now().UTC()) {
 			return domain.ErrEventAlreadyStarted
@@ -197,6 +200,15 @@ func (s *BookingService) FinalizePayment(ctx context.Context, bookingID uuid.UUI
 	var invalidateEventID uuid.UUID
 
 	err := s.store.ExecTx(ctx, func(q *sqlc.Queries) error {
+		// Event before booking: same lock order as CancelEvent, and waits out an in-flight cancel.
+		eventStatus, err := q.GetEventStatusForBookingForShare(ctx, bookingID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return domain.ErrNotFound
+			}
+			return err
+		}
+
 		booking, err := q.GetBookingForUpdate(ctx, bookingID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -206,6 +218,36 @@ func (s *BookingService) FinalizePayment(ctx context.Context, bookingID uuid.UUI
 		}
 		switch booking.Status {
 		case "PENDING":
+			if succeeded && eventStatus != "ACTIVE" {
+				updated, err := q.UpdateBookingStatus(ctx, sqlc.UpdateBookingStatusParams{
+					ID:     booking.ID,
+					Status: "REFUND_REQUIRED",
+				})
+				if err != nil {
+					return err
+				}
+
+				if err := q.IncrementAvailableSeats(ctx, sqlc.IncrementAvailableSeatsParams{
+					Quantity: booking.Quantity,
+					ID:       booking.TierID,
+				}); err != nil {
+					return err
+				}
+
+				if tier, err := q.GetTicketTierByID(ctx, booking.TierID); err == nil {
+					invalidateEventID = tier.EventID
+				}
+
+				return outbox.Write(ctx, q, outbox.TopicBookingEvents, updated.ID.String(), "booking.refund_required", map[string]any{
+					"booking_id":  updated.ID,
+					"user_id":     updated.UserID,
+					"tier_id":     updated.TierID,
+					"quantity":    updated.Quantity,
+					"total_cents": updated.TotalCents,
+					"reason":      "event_cancelled",
+					"flagged_at":  time.Now().UTC(),
+				})
+			}
 			if succeeded {
 				updated, err := q.UpdateBookingStatus(ctx, sqlc.UpdateBookingStatusParams{
 					ID:     booking.ID,
@@ -262,7 +304,7 @@ func (s *BookingService) FinalizePayment(ctx context.Context, bookingID uuid.UUI
 				return err
 			}
 
-			if tier.EventStartsAt.After(time.Now().UTC()) && tier.AvailableSeats >= booking.Quantity {
+			if tier.EventStatus == "ACTIVE" && tier.EventStartsAt.After(time.Now().UTC()) && tier.AvailableSeats >= booking.Quantity {
 				if err := q.DecrementAvailableSeats(ctx, sqlc.DecrementAvailableSeatsParams{
 					Quantity: booking.Quantity,
 					ID:       booking.TierID,
@@ -427,21 +469,21 @@ func (s *BookingService) CancelBooking(ctx context.Context, userID, bookingID uu
 		invalidateEventID = b.EventID
 
 		result = sqlc.GetBookingByIDForUserRow{
-			ID: updated.ID,
-			UserID: updated.UserID,
-			TierID: updated.TierID,
-			Quantity: updated.Quantity,
-			TotalCents: updated.TotalCents,
-			Status: updated.Status,
-			IdemKey: updated.IdemKey,
+			ID:              updated.ID,
+			UserID:          updated.UserID,
+			TierID:          updated.TierID,
+			Quantity:        updated.Quantity,
+			TotalCents:      updated.TotalCents,
+			Status:          updated.Status,
+			IdemKey:         updated.IdemKey,
 			PaymentIntentID: b.PaymentIntentID,
-			ExpiresAt: updated.ExpiresAt,
-			CreatedAt: updated.CreatedAt,
-			EventID: b.EventID,
-			TierName: b.TierName,
-			EventTitle: b.EventTitle,
-			EventVenue: b.EventVenue,
-			EventStartsAt: b.EventStartsAt,
+			ExpiresAt:       updated.ExpiresAt,
+			CreatedAt:       updated.CreatedAt,
+			EventID:         b.EventID,
+			TierName:        b.TierName,
+			EventTitle:      b.EventTitle,
+			EventVenue:      b.EventVenue,
+			EventStartsAt:   b.EventStartsAt,
 		}
 		return nil
 	})
@@ -462,7 +504,7 @@ func (s *BookingService) CreatePaymentIntent(ctx context.Context, userID, bookin
 
 	err := s.store.ExecTx(ctx, func(q *sqlc.Queries) error {
 		b, err := q.GetBookingForUserForUpdate(ctx, sqlc.GetBookingForUserForUpdateParams{
-			ID: bookingID,
+			ID:     bookingID,
 			UserID: userID,
 		})
 
@@ -482,7 +524,9 @@ func (s *BookingService) CreatePaymentIntent(ctx context.Context, userID, bookin
 		if !b.ExpiresAt.After(now) {
 			return domain.ErrBookingExpired
 		}
-
+		if b.EventStatus != "ACTIVE" {
+			return domain.ErrEventCancelled
+		}
 		if !b.EventStartsAt.After(now) {
 			return domain.ErrEventAlreadyStarted
 		}
@@ -490,23 +534,23 @@ func (s *BookingService) CreatePaymentIntent(ctx context.Context, userID, bookin
 		if b.PaymentIntentID != "" {
 			intent = &PaymentIntent{
 				PaymentIntentID: b.PaymentIntentID,
-				BookingID: b.ID,
-				AmountCents: b.TotalCents,
-				Currency: "INR",
-				Status: "requires_payment_method",
-				ExpiresAt: b.ExpiresAt,
+				BookingID:       b.ID,
+				AmountCents:     b.TotalCents,
+				Currency:        "INR",
+				Status:          "requires_payment_method",
+				ExpiresAt:       b.ExpiresAt,
 			}
 			return nil
 		}
 		intentID := "pi_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 		if _, err := q.SetBookingPaymentIntent(ctx, sqlc.SetBookingPaymentIntentParams{
-			ID: b.ID,
+			ID:              b.ID,
 			PaymentIntentID: intentID,
 		}); err != nil {
 			return err
 		}
 
-		if err := outbox.Write(ctx, q, outbox.TopicBookingEvents, b.ID.String(),"payment.intent_created",map[string]any{
+		if err := outbox.Write(ctx, q, outbox.TopicBookingEvents, b.ID.String(), "payment.intent_created", map[string]any{
 			"payment_intent_id": intentID,
 			"booking_id":        b.ID,
 			"user_id":           b.UserID,
@@ -518,16 +562,16 @@ func (s *BookingService) CreatePaymentIntent(ctx context.Context, userID, bookin
 		}
 		intent = &PaymentIntent{
 			PaymentIntentID: intentID,
-			BookingID: b.ID,
-			AmountCents: b.TotalCents,
-			Currency: "INR",
-			Status: "requires_payment_method",
-			ExpiresAt: b.ExpiresAt,
+			BookingID:       b.ID,
+			AmountCents:     b.TotalCents,
+			Currency:        "INR",
+			Status:          "requires_payment_method",
+			ExpiresAt:       b.ExpiresAt,
 		}
 		return nil
-	})	
+	})
 	if err != nil {
-		return nil ,err
+		return nil, err
 	}
 
 	return intent, nil
